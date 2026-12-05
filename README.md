@@ -21,6 +21,7 @@ Surveillance Station ──RTSP────────────────�
   Disturb is respected.
 - **Go live in one click.** Click a camera (or press `1`–`9`) to open its live feed
   in `mpv`. Opening a camera that is already open brings its window to the front.
+- **Replay what happened.** Click a past event to play its recording.
 - **Stays on your network.** Stationeye talks only to your NAS, over HTTPS with its
   certificate pinned. Nothing goes to the cloud.
 
@@ -90,13 +91,14 @@ You can also set up from a terminal: `bin/stationeye setup` in the plugin folder
 | | Middle click | Silence or wake alerts |
 | Panel | Click a camera | Live feed |
 | | Right click a camera | Mute or unmute its alerts |
-| | Click an event | Live feed of that camera |
+| | Click an event | Play its recording (an event still recording: live feed) |
 | | `h` `j` `k` `l` / arrows | Move around |
 | | Enter / Space | Activate what is under the cursor |
 | | `1`–`9` | Live feed of camera 1–9 |
 | | `m` | Mute or unmute the camera under the cursor |
 | | `s` | Silence or wake alerts |
 | | `h` | Switch Home Mode |
+| | `p` | Play the selected event's recording, or the selected camera's latest |
 | | `r` | Reconnect |
 | | Esc | Close |
 
@@ -174,6 +176,16 @@ with Digest authentication, so no password crosses the network, but the video
 itself is not encrypted: use it at home or over a VPN such as Tailscale or
 WireGuard.
 
+### Recordings
+
+A finished event in "Recent events" plays its recording in `mpv`; on a camera
+tile, `p` plays that camera's latest event. Stationeye downloads the recording
+over the same pinned HTTPS connection into `$XDG_RUNTIME_DIR/stationeye/recordings/`
+(in memory), shows the progress in the event row, plays it from there, and deletes
+it when the window closes. At most 3 recordings are open at a time, each up to
+512 MiB (a 30-second 4K recording is about 70 MB). An event that is still being
+recorded opens the live feed instead.
+
 ### Keybindings and scripts
 
 ```bash
@@ -184,6 +196,8 @@ omarchy-shell io.github.makso-tm.stationeye silence 60    # silence alerts for 6
 omarchy-shell io.github.makso-tm.stationeye resume        # wake alerts
 omarchy-shell io.github.makso-tm.stationeye toggleSilence # silence until woken, or wake
 omarchy-shell io.github.makso-tm.stationeye homeMode toggle # Home Mode: on, off, toggle or status
+omarchy-shell io.github.makso-tm.stationeye playLatest     # play the latest event's recording
+omarchy-shell io.github.makso-tm.stationeye play 9247315   # play an event's recording by id
 omarchy-shell io.github.makso-tm.stationeye cameras       # list cameras
 omarchy-shell io.github.makso-tm.stationeye reload        # reconnect
 omarchy-shell io.github.makso-tm.stationeye status        # connection status
@@ -198,6 +212,7 @@ o.bind("SUPER + ALT + C", "Cameras", { ipc = "io.github.makso-tm.stationeye.togg
 o.bind("SUPER + ALT + V", "Latest camera live", { ipc = "io.github.makso-tm.stationeye.latest" })
 o.bind("SUPER + ALT + X", "Silence camera alerts", { ipc = "io.github.makso-tm.stationeye.toggleSilence" })
 o.bind("SUPER + ALT + H", "Surveillance Home Mode", { ipc = "io.github.makso-tm.stationeye.toggleHome" })
+o.bind("SUPER + ALT + J", "Replay latest camera event", { ipc = "io.github.makso-tm.stationeye.playLatest" })
 ```
 
 Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
@@ -239,16 +254,16 @@ In DSM you can then delete the Stationeye account.
 
 - **Network:** only your NAS. HTTPS (DSM's port, 5001 by default) with the
   certificate pinned: a connection presenting any other certificate is dropped
-  before anything is sent. RTSP (port 554) from the NAS for live video, started
-  only when you open a camera.
+  before anything is sent; recordings come the same way, only when you play one.
+  RTSP (port 554) from the NAS for live video, started only when you open a camera.
 - **Background processes:** `stationeye watch` (Python), run by the shell while the
   plugin is enabled. It logs in, checks for new recordings every 3 seconds,
   refreshes the camera list and reads Home Mode every 30 seconds, and fetches stills while the panel
-  is open and for each notification. `mpv`, one per open live feed;
+  is open and for each notification. `mpv`, one per open live feed or recording;
   `notify-send` for each notification.
 - **Files:** `~/.config/stationeye/env` (mode 600); camera stills and the last
-  20 notification stills in `$XDG_RUNTIME_DIR/stationeye/` (in memory, gone after
-  logout); with `eventLog` on, `~/.local/state/stationeye/events.jsonl` (mode 600).
+  20 notification stills, and recordings while they play, in
+  `$XDG_RUNTIME_DIR/stationeye/` (in memory, gone after logout); with `eventLog` on, `~/.local/state/stationeye/events.jsonl` (mode 600).
 - **NAS changes:** only when you switch Home Mode. Everything else only reads.
 - **Secrets:** the DSM password and the 2-step verification device token in the
   GNOME keyring (`application=stationeye`). The password goes to `secret-tool` and
@@ -259,10 +274,14 @@ In DSM you can then delete the Stationeye account.
 ## Development
 
 ```bash
-tests/check.sh                                    # unit tests and repository checks
+tests/check.sh                                    # unit tests, mock-NAS tests and repository checks
 omarchy plugin validate .
 omarchy agent look plugin .
 ```
+
+`tests/mock_nas.py` is a fake Surveillance Station on 127.0.0.1 with a certificate
+made for the run (needs `openssl`); `tests/test_mock_nas.py` runs the real daemon
+against it, with `secret-tool`, `notify-send`, `mpv` and `hyprctl` replaced by stubs.
 
 After editing Python, run `omarchy-shell io.github.makso-tm.stationeye restart`.
 `BarWidget.qml` reloads on its own; after editing `Service.qml`, run
@@ -270,8 +289,8 @@ After editing Python, run `omarchy-shell io.github.makso-tm.stationeye restart`.
 
 ## Roadmap
 
-1. **0.4** PTZ presets, latest recording playback, tests against a mock
-   Surveillance Station, marketplace release.
+1. Release on the Omarchy plugin marketplace.
+2. Later: PTZ presets, once there is a PTZ camera to test them with.
 
 ## License
 

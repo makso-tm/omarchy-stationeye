@@ -75,5 +75,7 @@
   "home": "Režim Doma",
   "home.quiet": "Notifikácie sú doma pozastavené",
   "hero.home": "Režim Doma",
-  "tooltip.home": "režim Doma"
+  "tooltip.home": "režim Doma",
+  "events.loading": "načítava sa…",
+  "events.loadingPercent": "načítava sa %1 %"
 }

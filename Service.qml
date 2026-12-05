@@ -13,7 +13,7 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: "io.github.makso-tm.stationeye"
-  readonly property int protocol: 3
+  readonly property int protocol: 4
   readonly property string home: Quickshell.env("HOME")
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
   readonly property string program: pluginDir + "/bin/stationeye"
@@ -61,6 +61,9 @@ Item {
   property var cameras: []
   property var snapshots: ({})   // camera id -> latest snapshot seq
   property string liveError: ""
+  signal recordingOpened()
+  // Recordings being downloaded: event id -> percent (-1 when the size is unknown).
+  property var loading: ({})
   property var watchers: ({})
 
   // ------------------------------------------------------------ events
@@ -198,6 +201,32 @@ Item {
 
   function toggleHome() {
     setHome(!homeOn)
+  }
+
+  function setLoading(id, percent) {
+    var next = {}
+    for (var k in loading) if (k !== id) next[k] = loading[k]
+    if (percent !== undefined) next[id] = percent
+    loading = next
+  }
+
+  // A finished event plays its recording; one still recording opens the live feed.
+  function play(eventId) {
+    var id = String(eventId || "")
+    if (!/^\d{1,12}$/.test(id)) return
+    liveError = ""
+    send({ cmd: "play", event: id })
+  }
+
+  function playCamera(cameraId) {
+    var id = String(cameraId || "")
+    if (!/^\d{1,9}$/.test(id)) return
+    liveError = ""
+    send({ cmd: "play", camera: id })
+  }
+
+  function playLatest() {
+    if (history.length > 0) play(history[0].id)
   }
 
   function openLatest() {
@@ -338,6 +367,16 @@ Item {
     case "live":
       liveError = msg.ok ? "" : String(msg.message || "")
       break
+    case "play":
+      var pid = /^\d{1,12}$/.test(String(msg.id || "")) ? String(msg.id) : ""
+      if (msg.phase === "loading" && pid !== "") {
+        setLoading(pid, Math.max(-1, Math.min(100, Math.round(Number(msg.percent)))))
+      } else {
+        if (pid !== "") setLoading(pid)
+        if (msg.phase === "open") recordingOpened()
+        liveError = msg.phase === "error" ? String(msg.message || "").slice(0, 300) : ""
+      }
+      break
     case "log":
       console.warn("stationeye: " + msg.message)
       break
@@ -399,6 +438,7 @@ Item {
 
   function daemonExited(code) {
     active = ({})
+    loading = ({})
     homeAvailable = false
     homeBusy = false
     if (_stopping) return
@@ -498,6 +538,12 @@ Item {
     }
     function reload(): string { root.reload(); return "ok" }
     function latest(): string { root.openLatest(); return "ok" }
+    function play(event: string): string { root.play(event); return "ok" }
+    function playLatest(): string {
+      if (root.history.length === 0) return "no events"
+      root.playLatest()
+      return "ok"
+    }
     function silence(minutes: string): string { root.silence(minutes); return "ok" }
     function resume(): string { root.resume(); return "ok" }
     function homeMode(state: string): string {
