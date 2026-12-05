@@ -21,6 +21,7 @@ WANTED = {
     "SYNO.API.Auth": 6,
     "SYNO.SurveillanceStation.Info": 8,
     "SYNO.SurveillanceStation.Camera": 9,
+    "SYNO.SurveillanceStation.Event": 5,
 }
 
 # Codes every API shares.
@@ -85,6 +86,50 @@ class Camera:
 # Camera.List `status`: 1 normal; anything else means no picture right now
 # (disconnected, disabled, unauthorized, RTSP error, …).
 CAMERA_OK = {1}
+
+# Event.List `trigger_label[0]`: the low byte says what started the recording
+# (1 continuous, 2 motion); 0x100 is set on recordings split around another one.
+TRIGGER_CONTINUOUS = 1
+TRIGGER_MOTION = 2
+
+
+@dataclass
+class Event:
+    """A recording Surveillance Station started, as Event.List reports it."""
+    id: str
+    camera: str
+    kind: str          # motion | event | continuous
+    start: int         # epoch ms
+    end: int           # epoch ms; 0 while it is still recording
+    recording: bool
+
+    @property
+    def alerting(self) -> bool:
+        return self.kind != "continuous"
+
+
+def _int(value, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_event(raw) -> Event | None:
+    if not isinstance(raw, dict):
+        return None
+    event_id = _int(raw.get("eventId", raw.get("id")), -1)
+    camera = _int(raw.get("cameraId"), -1)
+    if event_id < 0 or camera < 0:
+        return None
+    labels = raw.get("trigger_label")
+    trigger = _int(labels[0]) if isinstance(labels, list) and labels else 0
+    low = trigger & 0xFF
+    kind = "continuous" if low in (0, TRIGGER_CONTINUOUS) else ("motion" if low == TRIGGER_MOTION else "event")
+    recording = raw.get("recording") is True
+    start = _int(raw.get("startTime")) * 1000
+    stop = _int(raw.get("stopTime")) * 1000
+    return Event(str(event_id), str(camera), kind, start, 0 if recording else max(stop, start), recording)
 
 
 def _text(value, limit: int = 120) -> str:
@@ -286,6 +331,12 @@ class Session:
         if not resp.content_type.startswith("image/"):
             raise net.NetError(f"snapshot: unexpected {resp.content_type or 'answer'}")
         return resp.body
+
+    def events(self, limit: int = 30) -> list[Event]:
+        """The newest recordings, newest first."""
+        data = self.call("SYNO.SurveillanceStation.Event", "List", offset=0, limit=limit)
+        raw = data.get("events") if isinstance(data.get("events"), list) else []
+        return [e for e in (parse_event(r) for r in raw[:limit]) if e is not None]
 
     def live_path_list(self, camera_id: str) -> list[dict]:
         for attempt in (1, 2):

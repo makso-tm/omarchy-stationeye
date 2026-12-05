@@ -1,7 +1,8 @@
 # Stationeye
 
 Synology Surveillance Station in your [Omarchy](https://omarchy.org) bar:
-a grid of camera stills, and one-click live feeds in `mpv`.
+motion alerts with a still, a grid of camera stills, and one-click live feeds
+in `mpv`.
 
 Plugin ID: `io.github.makso-tm.stationeye`
 
@@ -14,6 +15,10 @@ Surveillance Station ──RTSP────────────────�
   refreshes every few seconds while the panel is open, and only then. Surveillance
   Station always hands out stills at the camera's full resolution (about 0.3–0.8 MB
   each for a 4K camera); the panel decodes them at tile size.
+- **Get told when something moves.** When a camera starts a motion recording,
+  the icon lights up and a notification with the camera's still pops up; click
+  it to watch live. Silence alerts for a while, mute single cameras, and Do Not
+  Disturb is respected.
 - **Go live in one click.** Click a camera (or press `1`–`9`) to open its live feed
   in `mpv`. Opening a camera that is already open brings its window to the front.
 - **Stays on your network.** Stationeye talks only to your NAS, over HTTPS with its
@@ -81,20 +86,50 @@ You can also set up from a terminal: `bin/stationeye setup` in the plugin folder
 | Where | Action | What happens |
 |---|---|---|
 | Bar icon | Left click | Open or close the panel |
-| | Middle click | Reconnect |
+| | Right click | Live feed of the latest event's camera |
+| | Middle click | Silence or wake alerts |
 | Panel | Click a camera | Live feed |
+| | Right click a camera | Mute or unmute its alerts |
+| | Click an event | Live feed of that camera |
 | | `h` `j` `k` `l` / arrows | Move around |
 | | Enter / Space | Activate what is under the cursor |
 | | `1`–`9` | Live feed of camera 1–9 |
+| | `m` | Mute or unmute the camera under the cursor |
+| | `s` | Silence or wake alerts |
 | | `r` | Reconnect |
 | | Esc | Close |
 
 | Icon | Meaning |
 |---|---|
+| Motion sensor, highlighted | A camera sees motion right now |
+| Camera with a number | Connected; that many events since you last opened the panel |
+| Crossed-out motion sensor | Alerts are silenced |
 | Camera | Connected |
 | Camera, dimmed | Starting or connecting |
 | Crossed-out camera, highlighted | Not reachable, login failed or certificate changed: open the panel to see why |
 | Crossed-out camera, dimmed | Not set up |
+
+### Motion alerts
+
+Surveillance Station gives third-party apps no push channel, so Stationeye
+checks its recordings every 3 seconds. A recording started by motion (or another
+event such as an alarm input) is an event; continuous recording is not. So a
+camera alerts only when Surveillance Station records on motion for it, as with a
+"continuous plus motion" schedule. An event shows up a few seconds after it
+starts.
+
+- **Notifications** show the camera and a still; clicking one opens that camera
+  live. Turn them off with the `desktop` setting and keep only the icon and the
+  panel.
+- **Silence** (the panel's switch or buttons, a middle click on the icon, or `s`)
+  stops notifications for 30 minutes, 1 hour, 8 hours, or until you wake it.
+  Events are still listed.
+- **Mute** a camera with a right click on its tile, or `m`.
+- **Do Not Disturb:** Omarchy files the notifications straight into its history
+  and the icon stays calm.
+
+Events that happened while Stationeye was not running don't pop up; the panel
+lists the latest ones after it connects.
 
 ### Live video
 
@@ -110,10 +145,23 @@ WireGuard.
 ```bash
 omarchy-shell io.github.makso-tm.stationeye toggle        # open or close the panel
 omarchy-shell io.github.makso-tm.stationeye live 3        # live feed: position, id, or name prefix
+omarchy-shell io.github.makso-tm.stationeye latest        # live feed of the latest event's camera
+omarchy-shell io.github.makso-tm.stationeye silence 60    # silence alerts for 60 minutes (0 = until woken)
+omarchy-shell io.github.makso-tm.stationeye resume        # wake alerts
+omarchy-shell io.github.makso-tm.stationeye toggleSilence # silence until woken, or wake
 omarchy-shell io.github.makso-tm.stationeye cameras       # list cameras
 omarchy-shell io.github.makso-tm.stationeye reload        # reconnect
 omarchy-shell io.github.makso-tm.stationeye status        # connection status
 omarchy-shell io.github.makso-tm.stationeye setup         # open the connect form
+```
+
+To reach them from the keyboard (handy on a touchpad without a middle button),
+add bindings to `~/.config/hypr/bindings.lua`, for example:
+
+```lua
+o.bind("SUPER + ALT + C", "Cameras", { ipc = "io.github.makso-tm.stationeye.toggle" })
+o.bind("SUPER + ALT + V", "Latest camera live", { ipc = "io.github.makso-tm.stationeye.latest" })
+o.bind("SUPER + ALT + X", "Silence camera alerts", { ipc = "io.github.makso-tm.stationeye.toggleSilence" })
 ```
 
 Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
@@ -124,9 +172,13 @@ Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
 | Setting | Default | Meaning |
 |---|---|---|
 | `snapshotIntervalSec` | `3` | How often the stills refresh while the panel is open (1–60) |
+| `desktop` | `true` | Show notifications; `false` keeps alerts to the icon and the panel |
+| `recentEvents` | `5` | How many events the panel lists (0–20; 0 hides them) |
+| `muted` | `[]` | Camera ids that never alert |
 
 ```bash
 omarchy bar set io.github.makso-tm.stationeye snapshotIntervalSec 5 --json
+omarchy bar set io.github.makso-tm.stationeye recentEvents 10 --json
 ```
 
 The connection lives in `~/.config/stationeye/env`, which the connect form writes
@@ -152,10 +204,13 @@ In DSM you can then delete the Stationeye account.
   before anything is sent. RTSP (port 554) from the NAS for live video, started
   only when you open a camera.
 - **Background processes:** `stationeye watch` (Python), run by the shell while the
-  plugin is enabled. It logs in, refreshes the camera list every 30 seconds, and
-  fetches stills only while the panel is open. `mpv`, one per open live feed.
-- **Files:** `~/.config/stationeye/env` (mode 600); camera stills in
-  `$XDG_RUNTIME_DIR/stationeye/` (in memory, gone after logout).
+  plugin is enabled. It logs in, checks for new recordings every 3 seconds,
+  refreshes the camera list every 30 seconds, and fetches stills while the panel
+  is open and for each notification. `mpv`, one per open live feed;
+  `notify-send` for each notification.
+- **Files:** `~/.config/stationeye/env` (mode 600); camera stills and the last
+  20 notification stills in `$XDG_RUNTIME_DIR/stationeye/` (in memory, gone after
+  logout).
 - **Secrets:** the DSM password and the 2-step verification device token in the
   GNOME keyring (`application=stationeye`). The password goes to `secret-tool` and
   to the NAS only, and the live stream address to `mpv` on stdin, so neither appears
@@ -175,10 +230,8 @@ QML reloads on its own.
 
 ## Roadmap
 
-1. **0.2** Motion alerts: notifications with a still, recent events, per-camera
-   mute, silence, Do Not Disturb.
-2. **0.3** Home Mode toggle, JSON Lines event log.
-3. **0.4** PTZ presets, latest recording playback, tests against a mock
+1. **0.3** Home Mode toggle, JSON Lines event log.
+2. **0.4** PTZ presets, latest recording playback, tests against a mock
    Surveillance Station, marketplace release.
 
 ## License

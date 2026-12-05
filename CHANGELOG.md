@@ -4,6 +4,33 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-05
+
+### Added
+- Motion alerts. The daemon checks Surveillance Station's recordings every 3 s
+  and treats a new motion-triggered recording as an event. Continuous recording
+  is ignored.
+- A desktop notification with the camera's still for each new event; clicking
+  it opens that camera live.
+- Bar icon states: a highlighted motion sensor while something moves, the number
+  of events missed since the panel was last open, and a crossed-out sensor while
+  silenced.
+- Panel: "Recent events" (`recentEvents`, default 5), a motion badge on the
+  tile of a camera that sees something, and a "Silence" row (30 min, 1 hour,
+  8 hours, until woken) with an alerts switch in the header.
+- Per-camera mute: right click on a tile, or `m`.
+- Settings `desktop` (notifications on or off), `recentEvents` and `muted`.
+- IPC: `latest`, `silence <minutes>`, `resume` and `toggleSilence`, with
+  example key bindings in the README.
+
+### Changed
+- The bar icon's right click opens the latest event's camera live, and its middle
+  click silences or wakes alerts (it used to reconnect; `r` in the panel still
+  does).
+- Omarchy's Do Not Disturb is respected: notifications go to its history and
+  the icon stays calm.
+- Daemon protocol 2: restart the shell after updating.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

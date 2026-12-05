@@ -25,9 +25,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import PROTOCOL, VERSION, config, keyring, live, net, syno
+from . import PROTOCOL, VERSION, config, keyring, live, net, notify, syno
 
 CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-alive)
+EVENT_POLL = 3.0           # seconds between checks for new recordings
+EVENT_PAGE = 30            # recordings asked for per check
+HISTORY = 20               # past alerts sent to the panel after connecting
+KNOWN_EVENTS = 400
+EVENT_IMAGES = 20          # notification stills kept
+LATE_ALERT = 120_000       # ms: an event first seen after it ended still alerts if this recent
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
 SNAPSHOT_WORKERS = 3
 MAX_LINE = 64 * 1024
@@ -41,8 +47,8 @@ class Out:
         self.stream = stream or sys.stdout
         self.lock = threading.Lock()
 
-    def __call__(self, kind: str, **fields) -> None:
-        line = json.dumps({"t": kind, **fields}, ensure_ascii=False, separators=(",", ":"))
+    def __call__(self, message_type: str, /, **fields) -> None:
+        line = json.dumps({"t": message_type, **fields}, ensure_ascii=False, separators=(",", ":"))
         with self.lock:
             try:
                 self.stream.write(line + "\n")
@@ -70,6 +76,17 @@ class Daemon:
         self.backoff = BACKOFF_MIN
         self.players = live.Players()
         self.stopping = False
+        # Alerts: what the panel wants notified, and the recordings already seen.
+        self.event_dir = config.runtime_dir() / "events"
+        self.event_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.notifier = notify.Notifier(self.event_dir)
+        self.desktop = True
+        self.silenced = False
+        self.muted: set[str] = set()
+        self.labels = {"motion": "Motion", "event": "Event"}
+        self.known: dict[str, syno.Event] = {}
+        self.seeded = False
+        self.next_events = float("inf")
 
     # ------------------------------------------------------------ output
 
@@ -140,6 +157,8 @@ class Daemon:
         self.status("online", "", version=info["version"], via=via)
         self.publish_cameras()
         self.watch_event.set()
+        self.seeded = False
+        self.poll_events()
 
     def disconnect(self) -> None:
         if self.session:
@@ -148,9 +167,114 @@ class Daemon:
 
     def offline(self, message: str) -> None:
         self.session = None
+        self.next_events = float("inf")
         self.status("offline", message)
         self.next_refresh = time.monotonic() + self.backoff
         self.backoff = min(self.backoff * 2, BACKOFF_MAX)
+
+    # ------------------------------------------------------------ alerts
+
+    def camera_name(self, camera_id: str) -> str:
+        cam = self.camera(camera_id)
+        return cam.name if cam else camera_id
+
+    def emit_event(self, ev: syno.Event, phase: str, seed: bool = False) -> None:
+        self.out("event", phase=phase, id=ev.id, camera=ev.camera, kind=ev.kind,
+                 start=ev.start, end=ev.end or None, seed=seed)
+
+    def poll_events(self) -> None:
+        """Turns new and finished recordings into alerts. The first check after connecting
+        only fills the panel's history: nothing that happened before pops up."""
+        session = self.session
+        if not session:
+            return
+        try:
+            # Continuous recordings fill most of a page; look further back the first time.
+            events = session.events(EVENT_PAGE if self.seeded else 100)
+        except net.CertMismatch as err:
+            self.session = None
+            self.status("cert", f"Not your NAS: {err}")
+            self.next_refresh = self.next_events = float("inf")
+            return
+        except (net.NetError, syno.ApiError) as err:
+            self.offline(str(err))
+            return
+        self.next_events = time.monotonic() + EVENT_POLL
+        now = int(time.time() * 1000)
+        seeding = not self.seeded
+        listed = set()
+        # When seeding, the newest few alerting events go to the panel's history.
+        newest = [e.id for e in events if e.alerting][:HISTORY] if seeding else []
+        for ev in reversed(events):            # oldest first
+            listed.add(ev.id)
+            if not ev.alerting:
+                continue
+            before = self.known.get(ev.id)
+            self.known[ev.id] = ev
+            if before is None:
+                if seeding:
+                    if ev.recording or ev.id in newest:
+                        self.emit_event(ev, "start" if ev.recording else "end", seed=True)
+                    continue
+                self.emit_event(ev, "start" if ev.recording else "end")
+                if ev.recording or now - ev.end < LATE_ALERT:
+                    self.alert(ev)
+            elif before.recording and not ev.recording:
+                self.emit_event(ev, "end")
+        # A recording still running when it dropped off the page has ended by now.
+        for ev in list(self.known.values()):
+            if ev.recording and ev.id not in listed:
+                ended = syno.Event(ev.id, ev.camera, ev.kind, ev.start, now, False)
+                self.known[ev.id] = ended
+                self.emit_event(ended, "end")
+        while len(self.known) > KNOWN_EVENTS:
+            self.known.pop(next(iter(self.known)))
+        self.seeded = True
+
+    def alert(self, ev: syno.Event) -> None:
+        if not self.desktop or self.silenced or ev.camera in self.muted:
+            return
+        session = self.session
+        label = self.labels.get(ev.kind) or ev.kind
+        title = f"{label} · {self.camera_name(ev.camera)}"
+        body = notify.clock(ev.start)
+
+        def run():
+            image = None
+            if session and _CAMERA_ID.match(ev.camera):
+                try:
+                    data = session.snapshot(ev.camera)
+                    if data.startswith(b"\xff\xd8"):
+                        path = self.event_dir / f"{ev.id}.jpg"
+                        path.write_bytes(data)
+                        image = str(path)
+                        self.prune_event_images()
+                except (net.NetError, syno.ApiError, OSError) as err:
+                    self.log(f"event {ev.id}: no still: {err}")
+            try:
+                self.notifier.notify(ev.id, ev.camera, title, body, image)
+            except (RuntimeError, ValueError) as err:
+                self.log(f"event {ev.id}: {err}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def prune_event_images(self) -> None:
+        images = sorted(self.event_dir.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
+        for old in images[:-EVENT_IMAGES]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+    def set_alerts(self, msg: dict) -> None:
+        self.desktop = msg.get("desktop") is not False
+        self.silenced = msg.get("silenced") is True
+        muted = msg.get("muted") if isinstance(msg.get("muted"), list) else []
+        self.muted = {str(m) for m in muted[:64] if _CAMERA_ID.match(str(m))}
+        labels = msg.get("labels") if isinstance(msg.get("labels"), dict) else {}
+        for kind in ("motion", "event"):
+            if isinstance(labels.get(kind), str) and labels[kind].strip():
+                self.labels[kind] = labels[kind].strip()[:40]
 
     def refresh(self) -> None:
         if not self.session:
@@ -223,6 +347,8 @@ class Daemon:
                 threading.Thread(target=self.fetch_snapshot, args=(cam,), daemon=True).start()
         elif cmd == "live":
             self.open_live(msg.get("camera"))
+        elif cmd == "alerts":
+            self.set_alerts(msg)
         elif cmd == "reload":
             self.backoff = BACKOFF_MIN
             self.connect()
@@ -389,26 +515,32 @@ class Daemon:
                 self.commands.put(msg)
         self.commands.put(None)
 
+    def tick(self) -> None:
+        now = time.monotonic()
+        if now >= self.next_refresh:
+            self.refresh()
+        if self.session and time.monotonic() >= self.next_events:
+            self.poll_events()
+
     def run(self) -> int:
         self.out("hello", version=VERSION, protocol=PROTOCOL)
         threading.Thread(target=self.read_stdin, daemon=True).start()
         threading.Thread(target=self.snapshot_loop, daemon=True).start()
         self.connect()
         while True:
-            timeout = max(0.0, self.next_refresh - time.monotonic())
+            timeout = max(0.0, min(self.next_refresh, self.next_events) - time.monotonic())
             try:
                 msg = self.commands.get(timeout=min(timeout, 3600))
             except queue.Empty:
-                self.refresh()
-                continue
+                msg = False
             if msg is None:
                 break
-            try:
-                self.handle(msg)
-            except Exception as err:  # keep the daemon alive; the shell would restart it anyway
-                self.log(f"{msg.get('cmd')}: {type(err).__name__}: {err}")
-            if time.monotonic() >= self.next_refresh:
-                self.refresh()
+            if msg:
+                try:
+                    self.handle(msg)
+                except Exception as err:  # keep the daemon alive; the shell would restart it anyway
+                    self.log(f"{msg.get('cmd')}: {type(err).__name__}: {err}")
+            self.tick()
         self.stopping = True
         self.watch_event.set()
         if self.session:

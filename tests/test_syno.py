@@ -13,6 +13,7 @@ INFO = {"success": True, "data": {
     "SYNO.API.Auth": {"minVersion": 1, "maxVersion": 7, "path": "entry.cgi"},
     "SYNO.SurveillanceStation.Info": {"minVersion": 1, "maxVersion": 8, "path": "entry.cgi"},
     "SYNO.SurveillanceStation.Camera": {"minVersion": 1, "maxVersion": 9, "path": "entry.cgi"},
+    "SYNO.SurveillanceStation.Event": {"minVersion": 1, "maxVersion": 5, "path": "entry.cgi"},
 }}
 
 

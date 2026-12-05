@@ -13,7 +13,7 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: "io.github.makso-tm.stationeye"
-  readonly property int protocol: 1
+  readonly property int protocol: 2
   readonly property string home: Quickshell.env("HOME")
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
   readonly property string program: pluginDir + "/bin/stationeye"
@@ -25,6 +25,22 @@ Item {
   property var shellConfig: ({})
   readonly property var settings: entryFor(shellConfig.bar)
   readonly property int snapshotInterval: Math.max(1, Math.min(60, Math.round(Number(settings.snapshotIntervalSec) || 3)))
+  readonly property bool desktop: settings.desktop !== false
+  readonly property var muted: settings.muted instanceof Array ? settings.muted.map(String) : []
+  // How many events the panel lists; 0 hides the section.
+  readonly property int recentLimit: settings.recentEvents === undefined || settings.recentEvents === null
+    ? 5 : Math.max(0, Math.min(20, Math.round(Number(settings.recentEvents) || 0)))
+  // Epoch ms; -1 silences until woken, anything in the past is inactive.
+  readonly property real silencedUntil: Number(settings.silencedUntil) || 0
+  property real now: Date.now()
+  readonly property bool silenced: silencedUntil < 0 || silencedUntil > now
+
+  // Omarchy's Do Not Disturb. Its notification server already files our notifications
+  // straight into history while it is on; the icon stays calm too.
+  property bool dnd: false
+  readonly property bool quiet: silenced || dnd
+
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   // ------------------------------------------------------------ daemon state
   // starting | missing | outdated | unconfigured | connecting | online | offline | auth | cert
@@ -36,6 +52,24 @@ Item {
   property var snapshots: ({})   // camera id -> latest snapshot seq
   property string liveError: ""
   property var watchers: ({})
+
+  // ------------------------------------------------------------ events
+  property var active: ({})      // event id -> event still recording
+  property var history: []      // events, newest first (at most 20)
+  property int unseen: 0         // events since the panel was last open
+  property string lastAlertCamera: ""
+  readonly property var recent: history.slice(0, recentLimit)
+  readonly property bool alerting: Object.keys(active).length > 0
+  // Camera id -> true while something is happening there.
+  readonly property var activeCameras: {
+    var map = {}
+    for (var id in active) map[active[id].camera] = true
+    return map
+  }
+  readonly property string alertCamera: {
+    for (var id in active) return active[id].camera
+    return ""
+  }
 
   // ------------------------------------------------------------ setup form
   property bool setupOpen: false
@@ -94,6 +128,62 @@ Item {
     if (daemon.running) daemon.write(JSON.stringify(obj) + "\n")
   }
 
+  function isMuted(id) {
+    return muted.indexOf(String(id)) >= 0
+  }
+
+  function kindLabel(kind) {
+    return strings.t(kind === "motion" ? "kind.motion" : "kind.event")
+  }
+
+  function pushAlerts() {
+    send({
+      cmd: "alerts",
+      desktop: desktop,
+      silenced: silenced,
+      muted: muted,
+      labels: { motion: strings.t("kind.motion"), event: strings.t("kind.event") }
+    })
+  }
+
+  function updateSettings(patch) {
+    if (!shell) return
+    var next = {}
+    for (var k in settings) if (k !== "id") next[k] = settings[k]
+    for (var p in patch) next[p] = patch[p]
+    shell.updateEntryInline(pluginId, next)
+  }
+
+  function toggleMuted(id) {
+    var list = []
+    for (var i = 0; i < muted.length; i++) if (muted[i] !== String(id) && camera(muted[i])) list.push(muted[i])
+    if (!isMuted(id)) list.push(String(id))
+    updateSettings({ muted: list })
+  }
+
+  // minutes <= 0 silences until woken.
+  function silence(minutes) {
+    now = Date.now()
+    var m = Number(minutes) || 0
+    updateSettings({ silencedUntil: m > 0 ? now + m * 60000 : -1 })
+  }
+
+  function resume() {
+    now = Date.now()
+    updateSettings({ silencedUntil: 0 })
+  }
+
+  function toggleSilence() {
+    if (silenced) resume()
+    else silence(0)
+  }
+
+  function openLatest() {
+    var id = alertCamera || lastAlertCamera || (history.length > 0 ? history[0].camera : "")
+    if (id === "" && cameras.length > 0) id = cameras[0].id
+    openLive(id)
+  }
+
   function pushWatch() {
     send({ cmd: "watch", on: watching, interval: snapshotInterval })
   }
@@ -104,6 +194,7 @@ Item {
     if (on) next[key] = true
     var was = watching
     watchers = next
+    if (watching) unseen = 0
     if (watching !== was) pushWatch()
   }
 
@@ -190,6 +281,7 @@ Item {
         setState("outdated", "")
         return
       }
+      pushAlerts()
       if (watching) pushWatch()
       break
     case "status":
@@ -210,6 +302,9 @@ Item {
       for (var k in snapshots) snaps[k] = snapshots[k]
       snaps[String(msg.camera)] = Number(msg.seq) || 0
       snapshots = snaps
+      break
+    case "event":
+      handleEvent(msg)
       break
     case "live":
       liveError = msg.ok ? "" : String(msg.message || "")
@@ -242,7 +337,39 @@ Item {
     cameras = clean
   }
 
+  // Newest first by start time, one entry per event, at most 20.
+  function remember(ev) {
+    var list = history.filter(function(e) { return e.id !== ev.id })
+    var i = 0
+    while (i < list.length && list[i].start > ev.start) i++
+    list.splice(i, 0, ev)
+    if (list.length > 20) list.length = 20
+    history = list
+  }
+
+  function handleEvent(msg) {
+    var id = String(msg.id || "")
+    var cam = String(msg.camera || "")
+    if (!/^\d{1,12}$/.test(id) || !/^\d{1,9}$/.test(cam)) return
+    var ev = {
+      id: id,
+      camera: cam,
+      kind: msg.kind === "motion" ? "motion" : "event",
+      start: Number(msg.start) || 0,
+      end: msg.end ? Number(msg.end) || 0 : 0
+    }
+    var next = {}
+    for (var k in active) if (k !== id) next[k] = active[k]
+    if (msg.phase === "start") next[id] = ev
+    active = next
+    remember(ev)
+    if (msg.phase !== "start" || msg.seed === true) return
+    lastAlertCamera = cam
+    if (!watching && !quiet && !isMuted(cam)) unseen++
+  }
+
   function daemonExited(code) {
+    active = ({})
     if (_stopping) return
     if (_restartPending) {
       _restartPending = false
@@ -256,6 +383,9 @@ Item {
   }
 
   onSnapshotIntervalChanged: if (watching) Qt.callLater(pushWatch)
+  onDesktopChanged: Qt.callLater(pushAlerts)
+  onMutedChanged: Qt.callLater(pushAlerts)
+  onSilencedChanged: Qt.callLater(pushAlerts)
 
   // ------------------------------------------------------------ processes
 
@@ -300,10 +430,33 @@ Item {
     }
   }
 
+  // Wakes at the end of a timed silence so `silenced` flips back on its own.
+  Timer {
+    running: root.silencedUntil > root.now
+    interval: Math.max(1000, Math.min(60000, root.silencedUntil - root.now))
+    repeat: true
+    onTriggered: root.now = Date.now()
+  }
+
+  FileView {
+    path: root.home + "/.local/state/omarchy/notifications/quiet.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      try { root.dnd = JSON.parse(text()).dnd === true } catch (e) { root.dnd = false }
+    }
+    onLoadFailed: root.dnd = false
+  }
+
   ShellIpc {
     target: "io.github.makso-tm.stationeye"
 
-    function toggle(): void { if (root.shell) root.shell.toggle(root.pluginId, "{}") }
+    function toggle(): void {
+      if (!root.shell) return
+      if (root.shell.isPluginOpen(root.pluginId)) root.shell.hide(root.pluginId)
+      else root.shell.summon(root.pluginId, "{}")
+    }
     function live(camera: string): string {
       var c = root.findCamera(camera)
       if (!c) return "unknown camera: " + camera
@@ -311,6 +464,10 @@ Item {
       return "ok"
     }
     function reload(): string { root.reload(); return "ok" }
+    function latest(): string { root.openLatest(); return "ok" }
+    function silence(minutes: string): string { root.silence(minutes); return "ok" }
+    function resume(): string { root.resume(); return "ok" }
+    function toggleSilence(): string { root.toggleSilence(); return root.silenced ? "silenced" : "alerting" }
     function restart(): string { root.restart(); return "ok" }
     function setup(): string { root.setup(); return "ok" }
     function status(): string { return root.status + (root.message !== "" ? ": " + root.message : "") }
