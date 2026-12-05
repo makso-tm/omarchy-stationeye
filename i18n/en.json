@@ -71,5 +71,7 @@
   "home": "Home Mode",
   "home.quiet": "Notifications paused while home",
   "hero.home": "Home Mode",
-  "tooltip.home": "Home Mode"
+  "tooltip.home": "Home Mode",
+  "events.loading": "loading…",
+  "events.loadingPercent": "loading %1 %"
 }

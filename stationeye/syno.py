@@ -26,8 +26,10 @@ WANTED = {
 # Used when the NAS has them; Stationeye works without.
 OPTIONAL = {
     "SYNO.SurveillanceStation.HomeMode": 1,
+    "SYNO.SurveillanceStation.Recording": 6,
 }
 HOME_MODE = "SYNO.SurveillanceStation.HomeMode"
+RECORDING = "SYNO.SurveillanceStation.Recording"
 
 # Codes every API shares.
 COMMON_ERRORS = {
@@ -356,6 +358,34 @@ class Session:
         if not self.has(HOME_MODE):
             raise ApiError(HOME_MODE, 102, "this Surveillance Station has no Home Mode")
         self.call(HOME_MODE, "Switch", on="true" if on else "false")
+
+    def download_recording(self, event: Event, dest, limit: int, progress=None) -> None:
+        """Writes an event's recording (MP4) to `dest`, an open binary file."""
+        if not self.has(RECORDING):
+            raise ApiError(RECORDING, 102, "this Surveillance Station cannot export recordings")
+        duration = max(1000, (event.end or event.start) - event.start)
+        for attempt in (1, 2):
+            if not self.sid or not self.host:
+                self.login()
+            path, full = self._params(RECORDING, "Download", {
+                "id": event.id, "mountId": 0, "offsetTimeMs": 0, "playTimeMs": duration})
+            dest.seek(0)
+            dest.truncate()
+            body = urllib.parse.urlencode(full).encode()
+            ctype = net.download(self.host, self.pin, f"/webapi/{path}", body, dest, limit, progress)
+            if ctype.startswith(("video/", "application/octet-stream")):
+                return
+            dest.seek(0)
+            try:
+                data = json.loads(dest.read() or b"{}")
+            except ValueError:
+                raise net.NetError(f"{RECORDING}: unexpected {ctype or 'answer'}") from None
+            err = self._error(RECORDING, data if isinstance(data, dict) else {})
+            if err.code in SESSION_ERRORS and attempt == 1:
+                self.sid = ""
+                continue
+            raise err
+        raise AssertionError("unreachable")
 
     def events(self, limit: int = 30) -> list[Event]:
         """The newest recordings, newest first."""

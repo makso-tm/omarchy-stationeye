@@ -111,6 +111,48 @@ def request(host: Host, pin: str, method: str, path: str, body: bytes | None = N
         conn.close()
 
 
+def download(host: Host, pin: str, path: str, body: bytes, dest, limit: int,
+             progress=None, timeout: float = 30.0) -> str:
+    """Streams a POST answer into `dest` (an open binary file) over a pinned connection.
+
+    Returns the content type. `progress(done, total)` is called as data arrives; total is 0
+    when the server does not say. Larger answers than `limit` are refused.
+    """
+    if not pin:
+        raise NetError("no certificate is pinned for this NAS")
+    conn = _PinnedConnection(host, pin, timeout)
+    try:
+        conn.request("POST", path, body=body,
+                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise NetError(f"HTTP {resp.status}")
+        ctype = (resp.getheader("Content-Type") or "").lower()
+        length = resp.getheader("Content-Length") or ""
+        total = int(length) if length.isdigit() else 0
+        if total > limit:
+            raise NetError(f"the recording is larger than {limit // (1024 * 1024)} MiB")
+        if ctype.startswith(("application/json", "text/")):
+            # An API error rather than a file.
+            dest.write(resp.read(MAX_JSON))
+            return ctype
+        done = 0
+        while chunk := resp.read(256 * 1024):
+            done += len(chunk)
+            if done > limit:
+                raise NetError(f"the recording is larger than {limit // (1024 * 1024)} MiB")
+            dest.write(chunk)
+            if progress:
+                progress(done, total)
+        return ctype
+    except (OSError, http.client.HTTPException) as err:
+        if isinstance(err, NetError):
+            raise
+        raise NetError(describe_error(err)) from None
+    finally:
+        conn.close()
+
+
 @dataclass
 class CertInfo:
     sha256: str

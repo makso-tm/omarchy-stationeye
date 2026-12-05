@@ -210,7 +210,7 @@ Panel {
     else if (section === "home") { if (service) service.toggleHome() }
     else if (section === "silence") chooseSilence(silenceOptions[silenceIndex])
     else if (section === "tiles") openCamera(tileIndex)
-    else if (section === "events" && recent[eventIndex]) showCamera(recent[eventIndex].camera)
+    else if (section === "events" && recent[eventIndex]) openEvent(recent[eventIndex])
     else if (section === "settings") service.openSetup()
   }
 
@@ -230,6 +230,25 @@ Panel {
 
   // The panel holds keyboard focus while open, and Hyprland won't hand focus to a window
   // that maps underneath it. Close first so the player gets focus.
+  // A finished event plays its recording (the panel closes once mpv opens); one still
+  // recording opens the live feed.
+  function openEvent(ev) {
+    if (!service || !ev || !online) return
+    if (!ev.end) showCamera(ev.camera)
+    else service.play(ev.id)
+  }
+
+  function playCursor() {
+    if (!service || !online || !cursorActive) return
+    if (section === "events" && recent[eventIndex]) openEvent(recent[eventIndex])
+    else if (section === "tiles" && cameras[tileIndex]) service.playCamera(cameras[tileIndex].id)
+  }
+
+  Connections {
+    target: root.service
+    function onRecordingOpened() { root.close() }
+  }
+
   function showCamera(id) {
     if (!service || !id || !online) return
     close()
@@ -313,6 +332,7 @@ Panel {
         else if (t === "s" || t === "S") root.service.toggleSilence()
         else if (t === "m" || t === "M") root.muteCursorCamera()
         else if (t === "h" || t === "H") root.service.toggleHome()
+        else if (t === "p" || t === "P") root.playCursor()
       }
 
       Flickable {
@@ -741,6 +761,8 @@ Panel {
     required property int index
 
     readonly property bool ongoing: !modelData.end
+    readonly property var percent: root.service ? root.service.loading[modelData.id] : undefined
+    readonly property bool loading: percent !== undefined
 
     width: parent ? parent.width : 0
     implicitHeight: Style.spacing.popupRowHeight
@@ -778,7 +800,10 @@ Panel {
       anchors.rightMargin: Style.space(10)
       anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
-      text: root.kindLabel(row.modelData.kind) + (row.ongoing ? " · " + strings.t("events.ongoing") : "")
+      text: root.kindLabel(row.modelData.kind)
+        + (row.ongoing ? " · " + strings.t("events.ongoing")
+        : (row.loading ? " · " + (row.percent >= 0 ? strings.t("events.loadingPercent").arg(Commons.I18n.formatNumber(row.percent)) : strings.t("events.loading"))
+        : ""))
       color: root.foreground
       font.family: root.fontFamily
       font.pixelSize: Style.font.bodySmall
@@ -805,7 +830,7 @@ Panel {
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
       onEntered: root.setCursor("events", row.index)
-      onClicked: root.showCamera(row.modelData.camera)
+      onClicked: root.openEvent(row.modelData)
     }
   }
 }

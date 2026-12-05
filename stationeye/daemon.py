@@ -25,7 +25,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import PROTOCOL, VERSION, config, eventlog, keyring, live, net, notify, syno
+from . import PROTOCOL, VERSION, config, eventlog, playback, keyring, live, net, notify, syno
 
 CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-alive)
 EVENT_POLL = 3.0           # seconds between checks for new recordings
@@ -91,6 +91,7 @@ class Daemon:
         self.home: bool | None = None
         self.log_events = False
         self.event_log = eventlog.EventLog(config.state_dir())
+        self.recordings = playback.Recordings(config.runtime_dir() / "recordings")
 
     # ------------------------------------------------------------ output
 
@@ -406,6 +407,8 @@ class Daemon:
             self.open_live(msg.get("camera"))
         elif cmd == "alerts":
             self.set_alerts(msg)
+        elif cmd == "play":
+            self.play(msg)
         elif cmd == "home":
             self.switch_home(msg.get("on"))
         elif cmd == "reload":
@@ -441,6 +444,69 @@ class Daemon:
                     message = ("Surveillance Station does not allow this account to open live "
                                "streams; give it a Manager privilege profile")
                 self.out("live", ok=False, camera=cam.id, message=message)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    # ------------------------------------------------------------ recordings
+
+    def latest_event(self, camera_id: str) -> syno.Event | None:
+        """The newest finished event of a camera that the daemon has seen."""
+        found = None
+        for ev in self.known.values():
+            if ev.camera == camera_id and not ev.recording and (found is None or ev.start > found.start):
+                found = ev
+        return found
+
+    def play(self, msg: dict) -> None:
+        """Plays an event's recording ({"event": id}) or a camera's latest ({"camera": id}).
+        An event still being recorded opens the live feed instead."""
+        event_id = str(msg.get("event") or "")
+        camera_id = str(msg.get("camera") or "")
+        if event_id:
+            ev = self.known.get(event_id) if event_id.isdigit() and len(event_id) <= 12 else None
+        elif _CAMERA_ID.match(camera_id):
+            ev = self.latest_event(camera_id)
+            if ev is None:
+                self.out("play", phase="error", id="", camera=camera_id,
+                         message="No recorded event for this camera yet")
+                return
+        else:
+            ev = None
+        if ev is None:
+            self.out("play", phase="error", id=event_id, camera=camera_id, message="Unknown event")
+            return
+        if ev.recording:
+            self.open_live(ev.camera)
+            return
+        session = self.session
+        if not session:
+            self.out("play", phase="error", id=ev.id, camera=ev.camera, message="Not connected")
+            return
+        title = f"{self.camera_name(ev.camera)} · {notify.clock(ev.start)} · Stationeye"
+        shown = [-1]
+
+        def progress(done: int, total: int) -> None:
+            percent = int(done * 100 / total) if total else -1
+            if percent != shown[0] and (percent < 0 or percent - shown[0] >= 5 or percent == 100):
+                shown[0] = percent
+                self.out("play", phase="loading", id=ev.id, camera=ev.camera, percent=percent)
+
+        def run():
+            self.out("play", phase="loading", id=ev.id, camera=ev.camera, percent=0)
+            try:
+                self.recordings.play(session, ev, title, progress)
+            except playback.Busy:
+                return
+            except (RuntimeError, ValueError, OSError, net.NetError, syno.ApiError) as err:
+                message = str(err)
+                if isinstance(err, syno.ApiError) and err.code == 105:
+                    message = ("Surveillance Station does not allow this account to play "
+                               "recordings; allow it in the account's privilege profile")
+                elif isinstance(err, syno.ApiError) and err.code == 117:
+                    message = "Surveillance Station no longer has this recording"
+                self.out("play", phase="error", id=ev.id, camera=ev.camera, message=message)
+                return
+            self.out("play", phase="open", id=ev.id, camera=ev.camera)
 
         threading.Thread(target=run, daemon=True).start()
 

@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-06
+
+### Added
+- Recording playback: a click (or Enter) on a finished event in "Recent events"
+  plays its recording in `mpv`; `p` plays the selected event, or on a camera tile
+  that camera's latest event. The recording is downloaded over the pinned HTTPS
+  connection into `$XDG_RUNTIME_DIR` with its progress shown in the row, and
+  deleted when the window closes (at most 3 open, 512 MiB each).
+- IPC `play <event id>` and `playLatest`.
+- A mock Surveillance Station (`tests/mock_nas.py`) and end-to-end tests that run
+  the real daemon against it: login and 2-step verification, cameras and stills,
+  motion alerts, mute and silence, Home Mode, live view, recordings, session
+  expiry, a changed certificate, and the NAS going away and coming back.
+
+### Changed
+- Clicking an event plays its recording instead of opening live; an event still
+  being recorded still opens live.
+- Daemon protocol 4: restart the shell after updating.
+- PTZ presets are left for later: they need a PTZ camera to be tested with.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
