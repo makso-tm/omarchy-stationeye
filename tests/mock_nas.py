@@ -68,6 +68,7 @@ class State:
         self.home_allowed = True
         self.recordings: dict[str, bytes] = {}
         self.errors: dict[tuple[str, str], int] = {}   # (api, method) -> error code, once
+        self.failing: dict[tuple[str, str], int] = {}  # (api, method) -> error code, until cleared
         self.calls: list[tuple[str, str]] = []
 
     def add_event(self, event_id: int, camera: int, start: int, recording: bool = True,
@@ -116,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok({name: {"minVersion": lo, "maxVersion": hi, "path": "entry.cgi"}
                             for name, (lo, hi) in APIS.items()})
         with state.lock:
-            code = state.errors.pop((api, method), None)
+            code = state.errors.pop((api, method), None) or state.failing.get((api, method))
         if code is not None:
             return self.fail(code)
         if api == "SYNO.API.Auth":

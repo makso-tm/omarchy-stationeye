@@ -29,6 +29,7 @@ from . import PROTOCOL, VERSION, config, eventlog, playback, keyring, live, net,
 
 CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-alive)
 EVENT_POLL = 3.0           # seconds between checks for new recordings
+EVENT_BACKOFF_MAX = 60.0   # seconds: longest wait between event checks that keep failing
 EVENT_PAGE = 30            # recordings asked for per check
 HISTORY = 20               # past alerts sent to the panel after connecting
 KNOWN_EVENTS = 400
@@ -87,6 +88,8 @@ class Daemon:
         self.known: dict[str, syno.Event] = {}
         self.seeded = False
         self.next_events = float("inf")
+        self.event_backoff = EVENT_POLL
+        self.event_error = ""
         # Home Mode as last read (None: unknown, or this NAS has none), and the event log.
         self.home: bool | None = None
         self.log_events = False
@@ -211,8 +214,19 @@ class Daemon:
             self.next_refresh = self.next_events = float("inf")
             return
         except (net.NetError, syno.ApiError) as err:
-            self.offline(str(err))
+            # Only alerts are affected: cameras, stills and live view keep the session.
+            # The camera refresh notices if the NAS itself is gone.
+            message = str(err)
+            if message != self.event_error:
+                self.event_error = message
+                self.log(f"events: {message}; retrying in {self.event_backoff:g}s")
+            self.next_events = time.monotonic() + self.event_backoff
+            self.event_backoff = min(self.event_backoff * 2, EVENT_BACKOFF_MAX)
             return
+        if self.event_error:
+            self.log("events: working again")
+            self.event_error = ""
+        self.event_backoff = EVENT_POLL
         self.next_events = time.monotonic() + EVENT_POLL
         now = int(time.time() * 1000)
         seeding = not self.seeded

@@ -148,6 +148,14 @@ class Daemon(unittest.TestCase):
         path = self.runtime / "stationeye" / "snapshots" / f"{snap['camera']}.jpg"
         self.assertEqual(path.read_bytes(), mock_nas.JPEG)
 
+    def assert_still_online(self):
+        while True:
+            try:
+                msg = self.lines.get_nowait()
+            except queue.Empty:
+                return
+            self.assertFalse(msg["t"] == "status" and msg["state"] != "online", msg)
+
     def test_motion_alerts_once_and_ends(self):
         now = int(time.time())
         self.nas.state.add_event(100, 7, now - 600, recording=False, stop=now - 590)   # old history
@@ -232,6 +240,20 @@ class Daemon(unittest.TestCase):
         self.expect(lambda m: m["t"] == "event" and m["id"] == "401", what="event")
         self.send(cmd="play", event="401")
         self.assertEqual(self.expect(lambda m: m["t"] == "live", what="live")["camera"], "8")
+
+    def test_event_errors_leave_cameras_working(self):
+        """#7: a failing event list pauses alerts only."""
+        self.online()
+        self.nas.state.failing[("SYNO.SurveillanceStation.Event", "List")] = 401
+        time.sleep(7)                                      # a few failed checks
+        self.assert_still_online()
+        self.send(cmd="live", camera="7")
+        self.assertTrue(self.expect(lambda m: m["t"] == "live", what="live")["ok"])
+        self.send(cmd="snapshot", camera="8")
+        self.expect(lambda m: m["t"] == "snapshot" and m["camera"] == "8", what="snapshot")
+        del self.nas.state.failing[("SYNO.SurveillanceStation.Event", "List")]
+        self.nas.state.add_event(600, 7, int(time.time()))
+        self.expect(lambda m: m["t"] == "event" and m["id"] == "600", timeout=15, what="event after recovery")
 
     def test_relogin_after_the_session_expires(self):
         self.online()
