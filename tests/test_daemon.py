@@ -182,3 +182,42 @@ class SnapshotFailures(unittest.TestCase):
             loop.start()
             loop.join(10)
         self.assertGreaterEqual(len(calls), 4, "the loop went on after the error")
+
+
+class AbandonedSessions(unittest.TestCase):
+    """#18: a camera refresh that fails logs the session out and keeps the retry schedule."""
+
+    def test_refresh_failure_logs_out(self):
+        import io, os, tempfile, time
+        from pathlib import Path
+        from unittest import mock
+        from stationeye import daemon, syno
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp, "XDG_STATE_HOME": tmp}):
+            d = daemon.Daemon(daemon.Out(io.StringIO()), Path(tmp) / "env")
+            session = mock.Mock()
+            session.cameras.side_effect = syno.ApiError("SYNO.SurveillanceStation.Camera", 117, "no")
+            d.session = session
+            with mock.patch("threading.Thread") as thread:
+                d.refresh()
+            self.assertIsNone(d.session)
+            self.assertEqual(d.state, "offline")
+            thread.assert_called_once()
+            self.assertIs(thread.call_args.kwargs["target"], session.logout)
+            self.assertGreater(d.next_refresh, time.monotonic())
+            self.assertEqual(d.backoff, daemon.BACKOFF_MIN * 2)
+
+    def test_certificate_change_sends_no_logout(self):
+        import io, os, tempfile
+        from pathlib import Path
+        from unittest import mock
+        from stationeye import daemon, net
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp, "XDG_STATE_HOME": tmp}):
+            d = daemon.Daemon(daemon.Out(io.StringIO()), Path(tmp) / "env")
+            session = mock.Mock()
+            session.cameras.side_effect = net.CertMismatch("AA:BB")
+            d.session = session
+            d.refresh()
+            session.logout.assert_not_called()
+            self.assertEqual(d.state, "cert")

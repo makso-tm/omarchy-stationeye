@@ -255,6 +255,37 @@ class Daemon(unittest.TestCase):
         self.nas.state.add_event(600, 7, int(time.time()))
         self.expect(lambda m: m["t"] == "event" and m["id"] == "600", timeout=15, what="event after recovery")
 
+    def wait_for(self, check, timeout=10.0, what=""):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if check():
+                return
+            time.sleep(0.05)
+        self.fail(f"timed out waiting for {what}")
+
+    def test_abandoned_sessions_are_logged_out(self):
+        """#18: a session given up after an API error is logged out, on connecting and later."""
+        state = self.nas.state
+        state.errors[("SYNO.SurveillanceStation.Info", "GetInfo")] = 117
+        self.start()
+        self.expect(lambda m: m["t"] == "status" and m["state"] == "offline", what="offline")
+        self.wait_for(lambda: "sid-1" in state.logouts, what="logout of the first session")
+        self.expect(lambda m: m["t"] == "status" and m["state"] == "online", what="online after retry")
+        # A camera list that fails right after login gives that session up too.
+        state.errors[("SYNO.SurveillanceStation.Camera", "List")] = 117
+        self.send(cmd="reload")
+        self.expect(lambda m: m["t"] == "status" and m["state"] == "offline", what="offline")
+        failed = f"sid-{state.next_sid}"
+        self.wait_for(lambda: failed in state.logouts, what="logout of the failed session")
+
+    def test_a_slow_logout_does_not_hold_up_the_retry(self):
+        state = self.nas.state
+        state.logout_delay = 8.0
+        state.errors[("SYNO.SurveillanceStation.Info", "GetInfo")] = 117
+        self.start()
+        self.expect(lambda m: m["t"] == "status" and m["state"] == "offline", what="offline")
+        self.expect(lambda m: m["t"] == "status" and m["state"] == "online", timeout=5, what="online")
+
     def test_relogin_after_the_session_expires(self):
         self.online()
         self.nas.state.expire_sessions()
