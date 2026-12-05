@@ -215,7 +215,10 @@ class Daemon:
             return
         except (net.NetError, syno.ApiError) as err:
             # Only alerts are affected: cameras, stills and live view keep the session.
-            # The camera refresh notices if the NAS itself is gone.
+            # A network error may mean the NAS is gone: check the camera list right away,
+            # which goes offline if that fails too.
+            if isinstance(err, net.NetError):
+                self.next_refresh = time.monotonic()
             message = str(err)
             if message != self.event_error:
                 self.event_error = message
