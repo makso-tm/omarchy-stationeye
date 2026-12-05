@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Synology Surveillance Station
+    url: https://community.synology.com/
+    about: Problems with Surveillance Station itself, your NAS or your cameras belong in the Synology community.
+  - name: Omarchy
+    url: https://omarchy.org/
+    about: Problems with the Omarchy shell or bar in general.

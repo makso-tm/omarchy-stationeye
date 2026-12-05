@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement to Stationeye.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The situation or problem, rather than a solution.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: How could Stationeye help?
+      description: "How you imagine it working: in the bar, in the panel, in a notification, or with the keyboard."
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Anything you tried or considered instead.
