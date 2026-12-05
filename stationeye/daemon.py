@@ -157,7 +157,7 @@ class Daemon:
             self.next_refresh = float("inf")
             return
         except (net.NetError, syno.ApiError) as err:
-            self.offline(str(err))
+            self.offline(str(err), abandoned=session)
             return
         self.backoff = BACKOFF_MIN
         self.next_refresh = time.monotonic() + CAMERA_REFRESH
@@ -175,8 +175,14 @@ class Daemon:
             session, self.session = self.session, None
             threading.Thread(target=session.logout, daemon=True).start()
 
-    def offline(self, message: str) -> None:
+    def offline(self, message: str, abandoned: syno.Session | None = None) -> None:
+        """Goes offline and retries later. The session being given up is logged out in the
+        background, so the NAS does not keep it and a slow logout never delays the retry.
+        (Not after a certificate change: the session id must not go to another server.)"""
+        session = abandoned or self.session
         self.session = None
+        if session:
+            threading.Thread(target=session.logout, daemon=True).start()
         self.next_events = float("inf")
         self.status("offline", message)
         self.next_refresh = time.monotonic() + self.backoff

@@ -13,6 +13,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -70,6 +71,8 @@ class State:
         self.errors: dict[tuple[str, str], int] = {}   # (api, method) -> error code, once
         self.failing: dict[tuple[str, str], int] = {}  # (api, method) -> error code, until cleared
         self.calls: list[tuple[str, str]] = []
+        self.logouts: list[str] = []        # session ids logged out
+        self.logout_delay = 0.0
 
     def add_event(self, event_id: int, camera: int, start: int, recording: bool = True,
                   stop: int = 0, label: int = 258) -> None:
@@ -134,6 +137,9 @@ class Handler(BaseHTTPRequestHandler):
     def auth(self, form, method):
         state = self.server.state
         if method == "logout":
+            if state.logout_delay:
+                time.sleep(state.logout_delay)
+            state.logouts.append(form.get("_sid", ""))
             state.sids.discard(form.get("_sid"))
             return self.ok()
         if form.get("account") != state.user or form.get("passwd") != state.password:

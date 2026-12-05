@@ -14,7 +14,9 @@ python3 -m unittest discover -s tests -t . || fail "unit tests"
 
 step "QML logic"
 if command -v node >/dev/null; then
-  node tests/alerts.test.js || fail "tests/alerts.test.js"
+  for t in tests/*.test.js; do
+    node "$t" || fail "$t"
+  done
 else
   echo "node not installed, skipped (CI runs it)"
 fi
