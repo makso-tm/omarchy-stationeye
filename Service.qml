@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import "Alerts.js" as Alerts
 
 // The long-lived half of the plugin. Runs `stationeye watch` (Python, straight from this
 // folder), mirrors its JSON-lines stream into bindable state, and passes the panel's
@@ -72,17 +73,12 @@ Item {
   property int unseen: 0         // events since the panel was last open
   property string lastAlertCamera: ""
   readonly property var recent: history.slice(0, recentLimit)
-  readonly property bool alerting: Object.keys(active).length > 0
-  // Camera id -> true while something is happening there.
-  readonly property var activeCameras: {
-    var map = {}
-    for (var id in active) map[active[id].camera] = true
-    return map
-  }
-  readonly property string alertCamera: {
-    for (var id in active) return active[id].camera
-    return ""
-  }
+  // Camera id -> true while something is happening there (tile badges).
+  readonly property var activeCameras: Alerts.activeCameras(active)
+  // The same without muted cameras: these light up the bar.
+  readonly property var alertingCameras: Alerts.alertingCameras(active, muted)
+  readonly property bool alerting: Object.keys(alertingCameras).length > 0
+  readonly property string alertCamera: Alerts.firstCamera(alertingCameras)
 
   // ------------------------------------------------------------ setup form
   property bool setupOpen: false
@@ -432,8 +428,9 @@ Item {
     active = next
     remember(ev)
     if (msg.phase !== "start" || msg.seed === true) return
+    if (isMuted(cam)) return
     lastAlertCamera = cam
-    if (!watching && !quiet && !isMuted(cam)) unseen++
+    if (!watching && !quiet) unseen++
   }
 
   function daemonExited(code) {

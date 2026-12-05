@@ -64,7 +64,7 @@ Panel {
   readonly property string alertText: {
     if (!service || !alerting) return ""
     var cams = []
-    for (var id in activeCameras) cams.push(cameraName(id))
+    for (var id in service.alertingCameras) cams.push(cameraName(id))
     return strings.t("kind.motion") + " · " + cams.join(", ")
   }
 

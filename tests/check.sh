@@ -12,6 +12,13 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; failed=1; }
 step "unit tests"
 python3 -m unittest discover -s tests -t . || fail "unit tests"
 
+step "QML logic"
+if command -v node >/dev/null; then
+  node tests/alerts.test.js || fail "tests/alerts.test.js"
+else
+  echo "node not installed, skipped (CI runs it)"
+fi
+
 step "python syntax"
 python3 -m compileall -q stationeye bin/stationeye tests >/dev/null || fail "compileall"
 
