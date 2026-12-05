@@ -36,6 +36,10 @@ def config_path() -> Path:
     return config_dir() / "env"
 
 
+def state_dir() -> Path:
+    return _xdg("XDG_STATE_HOME", ".local/state") / "stationeye"
+
+
 def runtime_dir() -> Path:
     """Snapshots and other throwaway files: in the user's runtime directory, never /tmp."""
     base = os.environ.get("XDG_RUNTIME_DIR", "")

@@ -25,7 +25,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import PROTOCOL, VERSION, config, keyring, live, net, notify, syno
+from . import PROTOCOL, VERSION, config, eventlog, keyring, live, net, notify, syno
 
 CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-alive)
 EVENT_POLL = 3.0           # seconds between checks for new recordings
@@ -87,6 +87,10 @@ class Daemon:
         self.known: dict[str, syno.Event] = {}
         self.seeded = False
         self.next_events = float("inf")
+        # Home Mode as last read (None: unknown, or this NAS has none), and the event log.
+        self.home: bool | None = None
+        self.log_events = False
+        self.event_log = eventlog.EventLog(config.state_dir())
 
     # ------------------------------------------------------------ output
 
@@ -157,6 +161,8 @@ class Daemon:
         self.status("online", "", version=info["version"], via=via)
         self.publish_cameras()
         self.watch_event.set()
+        self.home = None
+        self.read_home()
         self.seeded = False
         self.poll_events()
 
@@ -181,6 +187,13 @@ class Daemon:
     def emit_event(self, ev: syno.Event, phase: str, seed: bool = False) -> None:
         self.out("event", phase=phase, id=ev.id, camera=ev.camera, kind=ev.kind,
                  start=ev.start, end=ev.end or None, seed=seed)
+        # The panel's history after connecting is old news; the log has it already.
+        if self.log_events and not seed:
+            try:
+                self.event_log.write(phase, ev.id, ev.camera, self.camera_name(ev.camera),
+                                     ev.kind, ev.start, ev.end)
+            except OSError as err:
+                self.log(f"event log: {err.strerror or err}")
 
     def poll_events(self) -> None:
         """Turns new and finished recordings into alerts. The first check after connecting
@@ -271,6 +284,7 @@ class Daemon:
         self.silenced = msg.get("silenced") is True
         muted = msg.get("muted") if isinstance(msg.get("muted"), list) else []
         self.muted = {str(m) for m in muted[:64] if _CAMERA_ID.match(str(m))}
+        self.log_events = msg.get("log") is True
         labels = msg.get("labels") if isinstance(msg.get("labels"), dict) else {}
         for kind in ("motion", "event"):
             if isinstance(labels.get(kind), str) and labels[kind].strip():
@@ -291,9 +305,52 @@ class Daemon:
             self.offline(str(err))
             return
         self.next_refresh = time.monotonic() + CAMERA_REFRESH
+        self.read_home()
         if [c.to_json() for c in cams] != [c.to_json() for c in self.cameras]:
             self.cameras = cams
             self.publish_cameras()
+
+    # ------------------------------------------------------------ Home Mode
+
+    def publish_home(self, message: str = "") -> None:
+        available = bool(self.session and self.session.has(syno.HOME_MODE))
+        self.out("home", available=available, on=self.home, message=message)
+
+    def read_home(self) -> None:
+        """Reads Home Mode; a failure here never takes the connection down."""
+        session = self.session
+        if not session:
+            return
+        try:
+            on = session.home_mode()
+        except (net.NetError, syno.ApiError) as err:
+            self.log(f"home mode: {err}")
+            return
+        if on != self.home:
+            self.home = on
+            self.publish_home()
+
+    def switch_home(self, on) -> None:
+        session = self.session
+        if not session or not isinstance(on, bool):
+            self.publish_home("Not connected" if not session else "")
+            return
+        try:
+            session.set_home_mode(on)
+            self.home = session.home_mode()
+        except net.CertMismatch as err:
+            self.session = None
+            self.status("cert", f"Not your NAS: {err}")
+            self.next_refresh = self.next_events = float("inf")
+            return
+        except (net.NetError, syno.ApiError) as err:
+            message = str(err)
+            if isinstance(err, syno.ApiError) and err.code == 105:
+                message = ("Surveillance Station does not allow this account to switch Home Mode; "
+                           "allow it in the account's privilege profile")
+            self.publish_home(message)
+            return
+        self.publish_home()
 
     # ------------------------------------------------------------ snapshots
 
@@ -349,6 +406,8 @@ class Daemon:
             self.open_live(msg.get("camera"))
         elif cmd == "alerts":
             self.set_alerts(msg)
+        elif cmd == "home":
+            self.switch_home(msg.get("on"))
         elif cmd == "reload":
             self.backoff = BACKOFF_MIN
             self.connect()

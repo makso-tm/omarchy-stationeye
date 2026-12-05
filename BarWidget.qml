@@ -36,7 +36,10 @@ Panel {
   readonly property bool alerting: service ? service.alerting : false
   readonly property bool silenced: service ? service.silenced : false
   readonly property bool dnd: service ? service.dnd : false
-  readonly property bool quiet: silenced || dnd
+  readonly property bool homeAvailable: service ? service.homeAvailable : false
+  readonly property bool homeOn: service ? service.homeOn : false
+  readonly property bool homeQuiet: service ? service.homeQuiet : false
+  readonly property bool quiet: silenced || dnd || homeQuiet
   readonly property int unseen: service ? service.unseen : 0
   // Something is happening right now and nothing asks for quiet.
   readonly property bool hot: online && alerting && !quiet
@@ -87,6 +90,7 @@ Panel {
     if (!online) return statusTitle
     if (alerting) return alertText
     if (dnd) return strings.t("hero.dnd")
+    if (homeOn) return strings.t("hero.home")
     var parts = []
     if (service && service.version !== "") parts.push(strings.t("hero.version").arg(service.version))
     if (service && service.via !== "") parts.push(strings.t("hero.via").arg(service.via))
@@ -99,6 +103,7 @@ Panel {
     var text = strings.tn("tooltip.online", cameras.length).arg(Commons.I18n.formatNumber(onlineCount)).arg(Commons.I18n.formatNumber(cameras.length))
     if (unseen > 0) text += " · " + strings.tn("tooltip.unseen", unseen).arg(Commons.I18n.formatNumber(unseen))
     if (silenced) text += " · " + strings.t("tooltip.silenced")
+    if (homeOn) text += " · " + strings.t("tooltip.home")
     return text
   }
 
@@ -127,6 +132,7 @@ Panel {
     var list = []
     if (setupOpen) return list
     if (actionLabel !== "") list.push("action")
+    if (online && homeAvailable) list.push("home")
     if (online) list.push("silence")
     if (online && cameras.length > 0) list.push("tiles")
     if (recent.length > 0) list.push("events")
@@ -201,6 +207,7 @@ Panel {
   function activateCursor() {
     if (!service) return
     if (section === "action") runAction()
+    else if (section === "home") { if (service) service.toggleHome() }
     else if (section === "silence") chooseSilence(silenceOptions[silenceIndex])
     else if (section === "tiles") openCamera(tileIndex)
     else if (section === "events" && recent[eventIndex]) showCamera(recent[eventIndex].camera)
@@ -260,10 +267,12 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     // md-motion_sensor while something moves, md-motion_sensor_off when silenced,
-    // md-cctv while connected or connecting, md-cctv_off otherwise.
+    // md-home while Home Mode keeps alerts quiet, md-cctv while connected or connecting,
+    // md-cctv_off otherwise.
     text: root.hot ? "\u{F0D91}"
       : (root.online && root.silenced ? "\u{F1435}"
-      : (root.online || root.status === "connecting" || root.status === "starting" ? "\u{F07AE}" : "\u{F185F}"))
+      : (root.online && root.homeQuiet ? "\u{F02DC}"
+      : (root.online || root.status === "connecting" || root.status === "starting" ? "\u{F07AE}" : "\u{F185F}")))
     labelText: root.online && root.unseen > 0 && !root.hot ? Commons.I18n.formatNumber(root.unseen) : ""
     dimmed: !root.online
     active: root.problem || root.hot
@@ -303,6 +312,7 @@ Panel {
         else if (t === "r" || t === "R") root.service.reload()
         else if (t === "s" || t === "S") root.service.toggleSilence()
         else if (t === "m" || t === "M") root.muteCursorCamera()
+        else if (t === "h" || t === "H") root.service.toggleHome()
       }
 
       Flickable {
@@ -390,6 +400,80 @@ Panel {
               horizontalPadding: Style.space(18)
               onClicked: root.runAction()
               onHovered: function(isHovered) { if (isHovered) root.setCursor("action", 0) }
+            }
+          }
+
+          // ---------- Home Mode ----------
+          CursorSurface {
+            id: homeRow
+            visible: root.sections.indexOf("home") >= 0
+            width: parent.width
+            implicitHeight: Style.spacing.popupRowHeight
+            hasCursor: root.cursorActive && root.section === "home"
+            foreground: root.foreground
+
+            Text {
+              id: homeGlyph
+              anchors.left: parent.left
+              anchors.leftMargin: Style.spacing.rowPaddingX
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: "\u{F02DC}"
+              color: root.homeOn ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
+            }
+
+            Column {
+              anchors.left: homeGlyph.right
+              anchors.leftMargin: Style.space(10)
+              anchors.right: homeSwitch.left
+              anchors.rightMargin: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: strings.t("home")
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                font.bold: root.homeOn
+                elide: Text.ElideRight
+              }
+
+              Text {
+                width: parent.width
+                visible: text !== ""
+                textFormat: Text.PlainText
+                text: root.service && root.service.homeError !== "" ? root.service.homeError
+                  : (root.homeOn && root.homeQuiet ? strings.t("home.quiet") : "")
+                color: root.service && root.service.homeError !== "" ? root.urgent : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.Wrap
+              }
+            }
+
+            ToggleSwitch {
+              id: homeSwitch
+              anchors.right: parent.right
+              anchors.rightMargin: Style.spacing.rowPaddingX
+              anchors.verticalCenter: parent.verticalCenter
+              checked: root.homeOn
+              enabled: root.service !== null && !root.service.homeBusy
+              foreground: root.foreground
+              hasCursor: false
+              onToggled: if (root.service) root.service.toggleHome()
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              anchors.rightMargin: homeSwitch.width + Style.spacing.rowPaddingX
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: root.setCursor("home", 0)
+              onClicked: if (root.service) root.service.toggleHome()
             }
           }
 

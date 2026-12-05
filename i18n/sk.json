@@ -71,5 +71,9 @@
   "silence.0": "Kým nezapnem",
   "events": "POSLEDNÉ UDALOSTI",
   "events.ongoing": "teraz",
-  "camera.muted": "STÍŠENÁ"
+  "camera.muted": "STÍŠENÁ",
+  "home": "Režim Doma",
+  "home.quiet": "Notifikácie sú doma pozastavené",
+  "hero.home": "Režim Doma",
+  "tooltip.home": "režim Doma"
 }

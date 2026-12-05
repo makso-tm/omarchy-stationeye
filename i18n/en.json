@@ -67,5 +67,9 @@
   "silence.0": "Until woken",
   "events": "RECENT EVENTS",
   "events.ongoing": "now",
-  "camera.muted": "MUTED"
+  "camera.muted": "MUTED",
+  "home": "Home Mode",
+  "home.quiet": "Notifications paused while home",
+  "hero.home": "Home Mode",
+  "tooltip.home": "Home Mode"
 }
