@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-06
+
+Fixes from a code review.
+
+### Fixed
+- A NAS session that Stationeye gives up after an API error (when connecting or
+  refreshing the camera list) is now logged out instead of being left open on
+  the NAS (#18).
+- The connect form, opened while the daemon was restarting or left without an
+  answer when it exited, now fills in the saved address and account as soon as
+  the daemon is back, without touching anything already typed (#19).
+
 ## [0.4.1] - 2026-12-06
 
 Fixes from a code review.
