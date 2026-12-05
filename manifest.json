@@ -2,19 +2,21 @@
   "schemaVersion": 1,
   "id": "io.github.makso-tm.stationeye",
   "name": "Stationeye",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "author": "makso-tm",
   "license": "MIT",
-  "description": "Synology Surveillance Station in the bar: camera snapshots, motion alerts and one-click live feeds.",
+  "description": "Synology Surveillance Station in the bar: a grid of camera snapshots and one-click live feeds.",
   "kinds": [
+    "service",
     "bar-widget"
   ],
   "entryPoints": {
+    "service": "Service.qml",
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
     "displayName": "Stationeye",
-    "description": "Synology Surveillance Station cameras, motion alerts and live feeds.",
+    "description": "Synology Surveillance Station cameras: snapshot grid and live feeds.",
     "category": "Security",
     "aliases": [
       "surveillance",
@@ -22,6 +24,22 @@
       "synology"
     ],
     "allowMultiple": false,
-    "defaultSection": "right"
-  }
+    "defaultSection": "right",
+    "defaults": {
+      "snapshotIntervalSec": 3
+    },
+    "schema": [
+      {
+        "key": "snapshotIntervalSec",
+        "type": "integer",
+        "label": "Grid refresh (seconds)",
+        "description": "How often the camera stills refresh while the panel is open.",
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 3
+      }
+    ]
+  },
+  "keepLoaded": true
 }
