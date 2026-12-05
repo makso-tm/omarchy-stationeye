@@ -1,0 +1,104 @@
+name: Bug report
+description: Something in the Stationeye widget, panel or daemon does not work as it should.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Please remove anything private from logs
+        and screenshots first: IP addresses, host names, user and camera names,
+        and images from your cameras.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the panel
+        2. Click …
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Bar icon
+        - Panel – camera grid
+        - Panel – recent events or recordings
+        - Motion alerts and notifications
+        - Silence, mute or Do Not Disturb
+        - Home Mode
+        - Live video (mpv)
+        - Connect form, login or 2-step verification
+        - Background daemon or installation
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: sign-in
+    attributes:
+      label: How does Stationeye sign in?
+      options:
+        - Password only
+        - Password and 2-step verification
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: '`jq -r .version ~/.config/omarchy/plugins/io.github.makso-tm.stationeye/manifest.json`'
+      placeholder: "0.4.1"
+    validations:
+      required: true
+  - type: input
+    id: omarchy-version
+    attributes:
+      label: Omarchy version
+      description: '`omarchy version`'
+    validations:
+      required: true
+  - type: input
+    id: surveillance-version
+    attributes:
+      label: Surveillance Station version
+      description: Shown in the panel under the title, or in DSM › Package Center.
+      placeholder: "9.3"
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      description: '`python3 --version`'
+  - type: input
+    id: mpv-version
+    attributes:
+      label: mpv version
+      description: '`mpv --version | head -1` (for live video and recordings)'
+  - type: textarea
+    id: shell-log
+    attributes:
+      label: Shell log
+      description: '`journalctl --user -n 300 --no-pager | grep -i stationeye`'
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I restarted the shell (`omarchy restart shell`) after updating the plugin.
+          required: false
+        - label: I removed private details (IP addresses, host, user and camera names, camera images) from what I pasted.
+          required: true
