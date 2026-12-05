@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.makso-tm.stationeye",
   "name": "Stationeye",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "makso-tm",
   "license": "MIT",
-  "description": "Synology Surveillance Station in the bar: a grid of camera snapshots and one-click live feeds.",
+  "description": "Synology Surveillance Station in the bar: motion alerts with a still, a grid of camera snapshots and one-click live feeds.",
   "kinds": [
     "service",
     "bar-widget"
@@ -16,7 +16,7 @@
   },
   "barWidget": {
     "displayName": "Stationeye",
-    "description": "Synology Surveillance Station cameras: snapshot grid and live feeds.",
+    "description": "Synology Surveillance Station cameras: motion alerts, snapshot grid and live feeds.",
     "category": "Security",
     "aliases": [
       "surveillance",
@@ -26,7 +26,10 @@
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
-      "snapshotIntervalSec": 3
+      "snapshotIntervalSec": 3,
+      "desktop": true,
+      "recentEvents": 5,
+      "muted": []
     },
     "schema": [
       {
@@ -38,6 +41,23 @@
         "max": 60,
         "step": 1,
         "defaultValue": 3
+      },
+      {
+        "key": "desktop",
+        "type": "boolean",
+        "label": "Desktop notifications",
+        "description": "Raise a notification with a still when a camera sees motion; clicking it opens the live feed.",
+        "defaultValue": true
+      },
+      {
+        "key": "recentEvents",
+        "type": "integer",
+        "label": "Recent events",
+        "description": "How many past events the panel lists (0 hides them).",
+        "min": 0,
+        "max": 20,
+        "step": 1,
+        "defaultValue": 5
       }
     ]
   },

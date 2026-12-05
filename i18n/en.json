@@ -1,6 +1,9 @@
 {
   "title": "Stationeye",
-  "tooltip.online": { "one": "Stationeye · %1 of %2 camera online", "other": "Stationeye · %1 of %2 cameras online" },
+  "tooltip.online": {
+    "one": "Stationeye · %1 of %2 camera online",
+    "other": "Stationeye · %1 of %2 cameras online"
+  },
   "tooltip.status": "Stationeye · %1",
   "status.starting": "Starting…",
   "status.connecting": "Connecting…",
@@ -46,5 +49,23 @@
   "setup.fallbacksHint": "Tried in order when the NAS doesn't answer at its address, e.g. away from home over Tailscale. Comma-separated. Each must be reachable now so its certificate can be checked.",
   "setup.save": "Save",
   "setup.checking": "Checking…",
-  "setup.cancel": "Cancel"
+  "setup.cancel": "Cancel",
+  "kind.motion": "Motion",
+  "kind.event": "Event",
+  "tooltip.unseen": {
+    "one": "%1 new event",
+    "other": "%1 new events"
+  },
+  "tooltip.silenced": "silenced",
+  "hero.dnd": "Do Not Disturb",
+  "silence": "SILENCE",
+  "silenced": "SILENCED",
+  "silencedUntil": "SILENCED UNTIL %1",
+  "silence.30": "30 min",
+  "silence.60": "1 hour",
+  "silence.480": "8 hours",
+  "silence.0": "Until woken",
+  "events": "RECENT EVENTS",
+  "events.ongoing": "now",
+  "camera.muted": "MUTED"
 }

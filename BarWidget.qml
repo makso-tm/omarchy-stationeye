@@ -31,6 +31,39 @@ Panel {
   readonly property bool setupOpen: service ? service.setupOpen : false
   readonly property int onlineCount: service ? service.onlineCount : 0
   readonly property bool problem: ["missing", "outdated", "offline", "auth", "cert"].indexOf(status) >= 0
+  readonly property var recent: service ? service.recent : []
+  readonly property var activeCameras: service ? service.activeCameras : ({})
+  readonly property bool alerting: service ? service.alerting : false
+  readonly property bool silenced: service ? service.silenced : false
+  readonly property bool dnd: service ? service.dnd : false
+  readonly property bool quiet: silenced || dnd
+  readonly property int unseen: service ? service.unseen : 0
+  // Something is happening right now and nothing asks for quiet.
+  readonly property bool hot: online && alerting && !quiet
+
+  readonly property string silenceUntilText: service && silenced && service.silencedUntil > 0
+    ? clock(service.silencedUntil) : ""
+
+  function clock(ms) {
+    if (!ms) return ""
+    return new Date(ms).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm")
+  }
+
+  function cameraName(id) {
+    var c = service ? service.camera(id) : null
+    return c ? c.name : ""
+  }
+
+  function kindLabel(kind) {
+    return strings.t(kind === "motion" ? "kind.motion" : "kind.event")
+  }
+
+  readonly property string alertText: {
+    if (!service || !alerting) return ""
+    var cams = []
+    for (var id in activeCameras) cams.push(cameraName(id))
+    return strings.t("kind.motion") + " · " + cams.join(", ")
+  }
 
   readonly property string statusTitle: online ? "" : strings.t("status." + status)
 
@@ -52,15 +85,22 @@ Panel {
 
   readonly property string heroMeta: {
     if (!online) return statusTitle
+    if (alerting) return alertText
+    if (dnd) return strings.t("hero.dnd")
     var parts = []
     if (service && service.version !== "") parts.push(strings.t("hero.version").arg(service.version))
     if (service && service.via !== "") parts.push(strings.t("hero.via").arg(service.via))
     return parts.join(" · ")
   }
 
-  readonly property string tooltip: online
-    ? strings.tn("tooltip.online", cameras.length).arg(Commons.I18n.formatNumber(onlineCount)).arg(Commons.I18n.formatNumber(cameras.length))
-    : strings.t("tooltip.status").arg(statusTitle)
+  readonly property string tooltip: {
+    if (!online) return strings.t("tooltip.status").arg(statusTitle)
+    if (alerting) return strings.t("tooltip.status").arg(alertText)
+    var text = strings.tn("tooltip.online", cameras.length).arg(Commons.I18n.formatNumber(onlineCount)).arg(Commons.I18n.formatNumber(cameras.length))
+    if (unseen > 0) text += " · " + strings.tn("tooltip.unseen", unseen).arg(Commons.I18n.formatNumber(unseen))
+    if (silenced) text += " · " + strings.t("tooltip.silenced")
+    return text
+  }
 
   function runAction() {
     if (!service || actionLabel === "") return
@@ -76,28 +116,47 @@ Panel {
   readonly property real tileWidth: Math.floor((column.width - (columns - 1) * gridGap) / columns)
 
   // ------------------------------------------------------------ keyboard cursor
+  readonly property var silenceOptions: [
+    { key: "silence.30", minutes: 30 },
+    { key: "silence.60", minutes: 60 },
+    { key: "silence.480", minutes: 480 },
+    { key: "silence.0", minutes: 0 }
+  ]
+
   readonly property var sections: {
     var list = []
     if (setupOpen) return list
     if (actionLabel !== "") list.push("action")
+    if (online) list.push("silence")
     if (online && cameras.length > 0) list.push("tiles")
+    if (recent.length > 0) list.push("events")
     if (online) list.push("settings")
     return list
   }
   property bool cursorActive: false
   property string section: "tiles"
   property int tileIndex: 0
+  property int silenceIndex: 0
+  property int eventIndex: 0
+
+  function clampIndexes() {
+    tileIndex = Math.max(0, Math.min(cameras.length - 1, tileIndex))
+    silenceIndex = Math.max(0, Math.min(silenceOptions.length - 1, silenceIndex))
+    eventIndex = Math.max(0, Math.min(recent.length - 1, eventIndex))
+  }
 
   function ensureCursor() {
     if (sections.length === 0) { cursorActive = false; return }
     if (sections.indexOf(section) < 0) section = sections.indexOf("tiles") >= 0 ? "tiles" : sections[0]
-    tileIndex = Math.max(0, Math.min(cameras.length - 1, tileIndex))
+    clampIndexes()
   }
 
   function setCursor(name, i) {
     cursorActive = true
     section = name
     if (name === "tiles") tileIndex = i
+    else if (name === "silence") silenceIndex = i
+    else if (name === "events") eventIndex = i
   }
 
   function moveSection(delta) {
@@ -106,11 +165,25 @@ Panel {
     var from = section
     section = sections[i]
     if (section === "tiles" && from !== "tiles") tileIndex = delta > 0 ? 0 : cameras.length - 1
+    if (section === "events" && from !== "events") eventIndex = delta > 0 ? 0 : recent.length - 1
+    clampIndexes()
   }
 
   function moveCursor(dx, dy) {
     ensureCursor()
     if (!cursorActive) { cursorActive = true; return }
+    if (section === "silence") {
+      if (dx !== 0) silenceIndex = Math.max(0, Math.min(silenceOptions.length - 1, silenceIndex + dx))
+      else moveSection(dy)
+      return
+    }
+    if (section === "events") {
+      if (dy === 0) return
+      var ne = eventIndex + dy
+      if (ne >= 0 && ne < recent.length) eventIndex = ne
+      else moveSection(dy)
+      return
+    }
     if (section !== "tiles") { if (dy !== 0) moveSection(dy); return }
     var i = tileIndex
     var n = cameras.length
@@ -128,8 +201,20 @@ Panel {
   function activateCursor() {
     if (!service) return
     if (section === "action") runAction()
+    else if (section === "silence") chooseSilence(silenceOptions[silenceIndex])
     else if (section === "tiles") openCamera(tileIndex)
+    else if (section === "events" && recent[eventIndex]) showCamera(recent[eventIndex].camera)
     else if (section === "settings") service.openSetup()
+  }
+
+  function chooseSilence(option) {
+    if (!service || !option) return
+    if (option.minutes === 0 && silenced && service.silencedUntil < 0) service.resume()
+    else service.silence(option.minutes)
+  }
+
+  function muteCursorCamera() {
+    if (service && cursorActive && section === "tiles" && cameras[tileIndex]) service.toggleMuted(cameras[tileIndex].id)
   }
 
   function openCamera(i) {
@@ -174,13 +259,18 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    // md-cctv while connected or connecting, md-cctv_off otherwise
-    text: root.online || root.status === "connecting" || root.status === "starting" ? "\u{F07AE}" : "\u{F185F}"
+    // md-motion_sensor while something moves, md-motion_sensor_off when silenced,
+    // md-cctv while connected or connecting, md-cctv_off otherwise.
+    text: root.hot ? "\u{F0D91}"
+      : (root.online && root.silenced ? "\u{F1435}"
+      : (root.online || root.status === "connecting" || root.status === "starting" ? "\u{F07AE}" : "\u{F185F}"))
+    labelText: root.online && root.unseen > 0 && !root.hot ? Commons.I18n.formatNumber(root.unseen) : ""
     dimmed: !root.online
-    active: root.problem
+    active: root.problem || root.hot
     tooltipText: root.tooltip
     onPressed: function(buttonCode) {
-      if (buttonCode === Qt.MiddleButton) { if (root.service) root.service.reload() }
+      if (buttonCode === Qt.RightButton) { if (root.service) root.service.openLatest() }
+      else if (buttonCode === Qt.MiddleButton) { if (root.service) root.service.toggleSilence() }
       else root.toggle()
     }
   }
@@ -211,6 +301,8 @@ Panel {
         if (!root.service) return
         if (t >= "1" && t <= "9") root.openCamera(Number(t) - 1)
         else if (t === "r" || t === "R") root.service.reload()
+        else if (t === "s" || t === "S") root.service.toggleSilence()
+        else if (t === "m" || t === "M") root.muteCursorCamera()
       }
 
       Flickable {
@@ -240,10 +332,19 @@ Panel {
             iconComponent: Component {
               Text {
                 textFormat: Text.PlainText
-                text: root.online ? "\u{F07AE}" : "\u{F185F}"
-                color: root.online ? root.foreground : root.dim
+                text: root.hot ? "\u{F0D91}" : (root.online && root.silenced ? "\u{F1435}" : (root.online ? "\u{F07AE}" : "\u{F185F}"))
+                color: root.hot ? root.urgent : (root.online ? root.foreground : root.dim)
                 font.family: root.fontFamily
                 font.pixelSize: Style.space(30)
+              }
+            }
+            trailingControl: Component {
+              ToggleSwitch {
+                visible: root.online
+                checked: !root.silenced
+                foreground: root.foreground
+                hasCursor: false
+                onToggled: if (root.service) root.service.toggleSilence()
               }
             }
           }
@@ -292,7 +393,56 @@ Panel {
             }
           }
 
+          // ---------- Silence ----------
+          Column {
+            visible: root.sections.indexOf("silence") >= 0
+            width: parent.width
+            spacing: Style.spacing.lg
+
+            PanelSectionHeader {
+              text: root.silenced
+                ? (root.silenceUntilText !== "" ? strings.t("silencedUntil").arg(root.silenceUntilText) : strings.t("silenced"))
+                : strings.t("silence")
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Row {
+              id: silenceRow
+              width: parent.width
+              spacing: Style.spacing.md
+              readonly property real cellWidth: (width - spacing * (root.silenceOptions.length - 1)) / root.silenceOptions.length
+
+              Repeater {
+                model: root.silenceOptions
+
+                Button {
+                  required property var modelData
+                  required property int index
+                  width: silenceRow.cellWidth
+                  text: strings.t(modelData.key)
+                  selected: root.silenced && modelData.minutes === 0 && root.service !== null && root.service.silencedUntil < 0
+                  hasCursor: root.cursorActive && root.section === "silence" && root.silenceIndex === index
+                  bordered: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.bodySmall
+                  onClicked: {
+                    root.setCursor("silence", index)
+                    root.chooseSilence(modelData)
+                  }
+                  onHovered: function(isHovered) { if (isHovered) root.setCursor("silence", index) }
+                }
+              }
+            }
+          }
+
           // ---------- Cameras ----------
+          PanelSeparator {
+            visible: root.sections.indexOf("tiles") >= 0
+            foreground: root.foreground
+          }
+
           Grid {
             visible: root.sections.indexOf("tiles") >= 0
             columns: root.columns
@@ -326,6 +476,29 @@ Panel {
             wrapMode: Text.WordWrap
           }
 
+          // ---------- Recent events ----------
+          PanelSeparator {
+            visible: root.sections.indexOf("events") >= 0
+            foreground: root.foreground
+          }
+
+          Column {
+            visible: root.sections.indexOf("events") >= 0
+            width: parent.width
+            spacing: Style.spacing.xs
+
+            PanelSectionHeader {
+              text: strings.t("events")
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Repeater {
+              model: root.recent
+              delegate: EventRow {}
+            }
+          }
+
           Button {
             visible: root.sections.indexOf("settings") >= 0
             text: strings.t("settings")
@@ -349,6 +522,8 @@ Panel {
     required property int index
 
     readonly property bool hasCursor: root.cursorActive && root.section === "tiles" && root.tileIndex === index
+    readonly property bool moving: root.activeCameras[modelData.id] === true
+    readonly property bool muted: root.service ? root.service.isMuted(modelData.id) : false
 
     width: root.tileWidth
     height: Math.round(root.tileWidth * 9 / 16)
@@ -396,7 +571,7 @@ Panel {
       anchors.baseline: nameLabel.baseline
       textFormat: Text.PlainText
       text: !tile.modelData.enabled ? strings.t("camera.disabled")
-        : (!tile.modelData.online ? strings.t("camera.offline") : "")
+        : (!tile.modelData.online ? strings.t("camera.offline") : (tile.muted ? strings.t("camera.muted") : ""))
       color: Util.alpha(Commons.Color.popups.text, 0.7)
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
@@ -418,10 +593,36 @@ Panel {
     }
 
     BorderSurface {
+      visible: tile.moving
+      anchors.top: parent.top
+      anchors.left: parent.left
+      anchors.margins: Style.space(8)
+      implicitWidth: badge.implicitWidth + Style.space(12)
+      implicitHeight: badge.implicitHeight + Style.space(4)
+      radius: Style.cornerRadius
+      color: root.urgent
+      borderSpec: Border.none()
+
+      Text {
+        id: badge
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: strings.t("kind.motion").toUpperCase()
+        color: Commons.Color.popups.background
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+        font.letterSpacing: 1
+      }
+    }
+
+    BorderSurface {
       anchors.fill: parent
       color: "transparent"
       radius: Style.cornerRadius
-      borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+      borderSpec: tile.moving
+        ? Border.flat(root.urgent, Math.max(2, Style.space(2)))
+        : Border.controlSpec("normal", root.foreground, Commons.Color.accent)
     }
 
     // Photos swallow the kit's subtle hover border, so the cursor gets a solid accent
@@ -429,6 +630,7 @@ Panel {
     Rectangle {
       visible: tile.hasCursor
       anchors.fill: parent
+      anchors.margins: tile.moving ? Math.max(2, Style.space(2)) : 0
       radius: Style.cornerRadius
       color: "transparent"
       border.width: Math.max(2, Style.space(2))
@@ -439,8 +641,87 @@ Panel {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
       onEntered: root.setCursor("tiles", tile.index)
-      onClicked: root.showCamera(tile.modelData.id)
+      onClicked: function(mouse) {
+        if (mouse.button === Qt.RightButton) { if (root.service) root.service.toggleMuted(tile.modelData.id) }
+        else root.showCamera(tile.modelData.id)
+      }
+    }
+  }
+
+  // One event: when, what, where. Click opens that camera live.
+  component EventRow: CursorSurface {
+    id: row
+    required property var modelData
+    required property int index
+
+    readonly property bool ongoing: !modelData.end
+
+    width: parent ? parent.width : 0
+    implicitHeight: Style.spacing.popupRowHeight
+    hasCursor: root.cursorActive && root.section === "events" && root.eventIndex === index
+    foreground: root.foreground
+    onHasCursorChanged: if (hasCursor) root.scrollIntoView(row)
+
+    Rectangle {
+      id: dot
+      anchors.left: parent.left
+      anchors.leftMargin: Style.spacing.rowPaddingX
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(6)
+      height: width
+      radius: width / 2
+      color: row.ongoing ? root.urgent : root.dim
+    }
+
+    Text {
+      id: when
+      anchors.left: dot.right
+      anchors.leftMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: root.clock(row.modelData.start)
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+
+    Text {
+      anchors.left: when.right
+      anchors.leftMargin: Style.space(10)
+      anchors.right: where.left
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: root.kindLabel(row.modelData.kind) + (row.ongoing ? " · " + strings.t("events.ongoing") : "")
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      font.bold: row.ongoing
+      elide: Text.ElideRight
+    }
+
+    Text {
+      id: where
+      anchors.right: parent.right
+      anchors.rightMargin: Style.spacing.rowPaddingX
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.min(implicitWidth, row.width * 0.5)
+      textFormat: Text.PlainText
+      text: root.cameraName(row.modelData.camera)
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onEntered: root.setCursor("events", row.index)
+      onClicked: root.showCamera(row.modelData.camera)
     }
   }
 }

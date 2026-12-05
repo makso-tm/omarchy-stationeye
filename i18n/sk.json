@@ -1,6 +1,11 @@
 {
   "title": "Stationeye",
-  "tooltip.online": { "one": "Stationeye · %1 z %2 kamery online", "few": "Stationeye · %1 z %2 kamier online", "many": "Stationeye · %1 z %2 kamier online", "other": "Stationeye · %1 z %2 kamier online" },
+  "tooltip.online": {
+    "one": "Stationeye · %1 z %2 kamery online",
+    "few": "Stationeye · %1 z %2 kamier online",
+    "many": "Stationeye · %1 z %2 kamier online",
+    "other": "Stationeye · %1 z %2 kamier online"
+  },
   "tooltip.status": "Stationeye · %1",
   "status.starting": "Spúšťa sa…",
   "status.connecting": "Pripája sa…",
@@ -46,5 +51,25 @@
   "setup.fallbacksHint": "Skúšajú sa postupne, keď NAS na svojej adrese neodpovedá, napr. mimo domu cez Tailscale. Oddeľ čiarkou. Každá musí byť teraz dostupná, aby sa dal overiť jej certifikát.",
   "setup.save": "Uložiť",
   "setup.checking": "Overujem…",
-  "setup.cancel": "Zrušiť"
+  "setup.cancel": "Zrušiť",
+  "kind.motion": "Pohyb",
+  "kind.event": "Udalosť",
+  "tooltip.unseen": {
+    "one": "%1 nová udalosť",
+    "few": "%1 nové udalosti",
+    "many": "%1 nových udalostí",
+    "other": "%1 nových udalostí"
+  },
+  "tooltip.silenced": "stíšené",
+  "hero.dnd": "Nerušiť",
+  "silence": "STÍŠIŤ",
+  "silenced": "STÍŠENÉ",
+  "silencedUntil": "STÍŠENÉ DO %1",
+  "silence.30": "30 min",
+  "silence.60": "1 hodina",
+  "silence.480": "8 hodín",
+  "silence.0": "Kým nezapnem",
+  "events": "POSLEDNÉ UDALOSTI",
+  "events.ongoing": "teraz",
+  "camera.muted": "STÍŠENÁ"
 }

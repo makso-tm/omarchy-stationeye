@@ -1,0 +1,136 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from stationeye import daemon, notify, syno
+
+
+def raw(event_id, camera, label, recording, start=1_000, stop=0):
+    return {"eventId": event_id, "cameraId": camera, "trigger_label": [label, 0],
+            "recording": recording, "startTime": start, "stopTime": stop}
+
+
+class Parse(unittest.TestCase):
+    def test_kinds(self):
+        self.assertEqual(syno.parse_event(raw(1, 7, 258, True)).kind, "motion")
+        self.assertEqual(syno.parse_event(raw(1, 7, 2, True)).kind, "motion")
+        self.assertEqual(syno.parse_event(raw(1, 7, 1, True)).kind, "continuous")
+        self.assertEqual(syno.parse_event(raw(1, 7, 257, False)).kind, "continuous")
+        self.assertEqual(syno.parse_event(raw(1, 7, 4, False)).kind, "event")
+
+    def test_times_and_state(self):
+        ev = syno.parse_event(raw(5, 7, 258, False, start=100, stop=130))
+        self.assertEqual((ev.id, ev.camera, ev.start, ev.end, ev.recording), ("5", "7", 100_000, 130_000, False))
+        self.assertEqual(syno.parse_event(raw(5, 7, 258, True, start=100, stop=130)).end, 0)
+
+    def test_rejects_garbage(self):
+        for bad in (None, [], {"eventId": "x", "cameraId": 7}, {"eventId": 1}):
+            self.assertIsNone(syno.parse_event(bad))
+
+
+class Polling(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        patcher = mock.patch.dict("os.environ", {"XDG_RUNTIME_DIR": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.stream = io.StringIO()
+        self.d = daemon.Daemon(daemon.Out(self.stream), Path(self.tmp.name) / "env")
+        self.d.session = mock.Mock()
+        self.d.cameras = [syno.Camera("7", "Gate", True, True, 1), syno.Camera("8", "Garden", True, True, 1)]
+        self.alerts = []
+        self.d.alert = lambda ev: self.alerts.append(ev.id)
+
+    def poll(self, *events):
+        self.d.session.events.return_value = [syno.parse_event(r) for r in events]
+        self.d.poll_events()
+
+    def events(self):
+        return [m for m in map(json.loads, self.stream.getvalue().splitlines()) if m["t"] == "event"]
+
+    def test_first_poll_only_seeds_newest(self):
+        page = [raw(100 + i, 7, 258, False, start=2000 - i, stop=2010 - i) for i in range(30)]
+        page.insert(0, raw(200, 8, 258, True, start=2100))
+        page.append(raw(50, 7, 1, False, start=10, stop=310))
+        self.poll(*page)
+        sent = self.events()
+        self.assertEqual(self.alerts, [])
+        self.assertTrue(all(m["seed"] for m in sent))
+        ids = {m["id"] for m in sent}
+        self.assertIn("200", ids)                       # still recording
+        self.assertIn("100", ids)                       # the newest finished one
+        self.assertNotIn("129", ids)                    # older than the newest 20
+        self.assertNotIn("50", ids)                     # continuous recording
+        self.assertEqual(len(ids), daemon.HISTORY)
+
+    def test_new_motion_alerts_and_ends(self):
+        self.poll(raw(1, 7, 1, True))
+        self.poll(raw(2, 7, 258, True, start=2000), raw(1, 7, 1, True))
+        self.assertEqual(self.alerts, ["2"])
+        self.assertEqual(self.events()[-1]["phase"], "start")
+        self.poll(raw(2, 7, 258, False, start=2000, stop=2030), raw(1, 7, 1, True))
+        last = self.events()[-1]
+        self.assertEqual((last["phase"], last["id"], last["end"]), ("end", "2", 2_030_000))
+        self.assertEqual(self.alerts, ["2"])            # no second alert
+
+    def test_running_event_that_drops_off_the_page_ends(self):
+        self.poll(raw(2, 7, 258, True))
+        self.poll(raw(3, 8, 1, True))
+        self.assertEqual(self.events()[-1]["phase"], "end")
+
+
+class Filtering(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        patcher = mock.patch.dict("os.environ", {"XDG_RUNTIME_DIR": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.d = daemon.Daemon(daemon.Out(io.StringIO()), Path(self.tmp.name) / "env")
+        self.ev = syno.Event("9", "7", "motion", 1000, 0, True)
+
+    def started(self):
+        with mock.patch("threading.Thread") as thread:
+            self.d.alert(self.ev)
+        return thread.called
+
+    def test_alerts_by_default(self):
+        self.assertTrue(self.started())
+
+    def test_muted_silenced_or_off(self):
+        self.d.set_alerts({"muted": ["7"]})
+        self.assertFalse(self.started())
+        self.d.set_alerts({"silenced": True})
+        self.assertFalse(self.started())
+        self.d.set_alerts({"desktop": False})
+        self.assertFalse(self.started())
+
+    def test_labels_and_bad_ids(self):
+        self.d.set_alerts({"labels": {"motion": "Pohyb", "event": 5}, "muted": ["7", "../x", 8]})
+        self.assertEqual(self.d.labels["motion"], "Pohyb")
+        self.assertEqual(self.d.labels["event"], "Event")
+        self.assertEqual(self.d.muted, {"7", "8"})
+
+
+class Notification(unittest.TestCase):
+    def test_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            n = notify.Notifier(Path(tmp))
+            image = Path(tmp) / "9.jpg"
+            image.write_bytes(b"\xff\xd8")
+            argv = n.command("9", "7", "Motion · <b>Gate</b>", "22:01:02", str(image))
+            self.assertIn('--hint=string:omarchy-exec-argv:["omarchy-shell", "io.github.makso-tm.stationeye", "live", "7"]', argv)
+            self.assertIn(f"--hint=string:image-path:{image}", argv)
+            self.assertEqual(argv[-3:], ["--", "Motion · &lt;b&gt;Gate&lt;/b&gt;", "22:01:02"])
+            # Images outside the event folder are dropped.
+            self.assertFalse(any("image-path" in a for a in n.command("9", "7", "t", "b", "/etc/passwd")))
+            with self.assertRaises(ValueError):
+                n.command("9", "7; rm", "t", "b")
+
+
+if __name__ == "__main__":
+    unittest.main()
