@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.makso-tm.stationeye",
+  "name": "Stationeye",
+  "version": "0.0.1",
+  "author": "makso-tm",
+  "license": "MIT",
+  "description": "Synology Surveillance Station in the bar: camera snapshots, motion alerts and one-click live feeds.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Stationeye",
+    "description": "Synology Surveillance Station cameras, motion alerts and live feeds.",
+    "category": "Security",
+    "aliases": [
+      "surveillance",
+      "cameras",
+      "synology"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

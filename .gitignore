@@ -1,0 +1,8 @@
+# runtime state, secrets and caches never belong here
+env
+*.env
+.env
+config.toml
+*.bak.*
+__pycache__/
+*.pyc
