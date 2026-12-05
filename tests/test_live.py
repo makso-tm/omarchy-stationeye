@@ -39,3 +39,72 @@ class StreamUrl(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Concurrent(unittest.TestCase):
+    """#10: overlapping requests for one camera start one player."""
+
+    def setUp(self):
+        import threading
+        from unittest import mock
+        from stationeye import live, syno
+        self.live, self.syno, self.threading, self.mock = live, syno, threading, mock
+        self.players = live.Players()
+        self.started = []
+        self.gate = threading.Event()
+        self.lookups = 0
+        self.fail_first = False
+
+        def url(session, camera):
+            self.lookups += 1
+            self.gate.wait(5)
+            if self.fail_first and self.lookups == 1:
+                raise RuntimeError("no stream")
+            return f"rtsp://x/{camera.id}"
+
+        def start(u, title):
+            proc = mock.Mock(pid=1000 + len(self.started))
+            proc.poll.return_value = None
+            self.started.append(u)
+            return proc
+
+        for target, fake in (("stream_url", url), ("open_player", start),
+                             ("focus_when_mapped", lambda pid: None), ("focus", lambda pid: None)):
+            patcher = mock.patch.object(live, target, side_effect=fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_all(self, cameras):
+        errors = []
+
+        def run(cam):
+            try:
+                self.players.open(None, cam)
+            except RuntimeError as err:
+                errors.append(str(err))
+
+        threads = [self.threading.Thread(target=run, args=(c,)) for c in cameras]
+        for t in threads:
+            t.start()
+        self.threading.Event().wait(0.2)        # all of them are waiting on the lookup
+        self.gate.set()
+        for t in threads:
+            t.join(5)
+        return errors
+
+    def cam(self, cid):
+        return self.syno.Camera(cid, f"Cam {cid}", True, True, 1)
+
+    def test_same_camera_starts_one_player(self):
+        self.run_all([self.cam("7"), self.cam("7"), self.cam("7")])
+        self.assertEqual(self.started, ["rtsp://x/7"])
+
+    def test_different_cameras_open_independently(self):
+        self.run_all([self.cam("7"), self.cam("8")])
+        self.assertEqual(sorted(self.started), ["rtsp://x/7", "rtsp://x/8"])
+
+    def test_a_failed_opening_frees_the_camera(self):
+        self.fail_first = True
+        errors = self.run_all([self.cam("7"), self.cam("7")])
+        self.assertEqual(errors, ["no stream"])
+        self.assertEqual(self.started, ["rtsp://x/7"])     # the waiting request retried

@@ -88,22 +88,40 @@ def focus_when_mapped(pid: int) -> None:
 
 
 class Players:
-    """The open mpv windows, by camera id."""
+    """The open mpv windows, by camera id. Requests for a camera that is still being opened
+    wait for that opening instead of starting a second player."""
+
+    OPEN_WAIT = 30.0
 
     def __init__(self):
         self._lock = threading.Lock()
         self._open: dict[str, subprocess.Popen] = {}
+        self._opening: dict[str, threading.Event] = {}
 
     def open(self, session: syno.Session, camera: syno.Camera) -> None:
-        with self._lock:
-            running = self._open.get(camera.id)
-            if running and running.poll() is None:
-                focus(running.pid)
-                return
-        url = stream_url(session, camera)
-        process = open_player(url, f"{camera.name} · Stationeye")
-        with self._lock:
-            self._open[camera.id] = process
+        while True:
+            with self._lock:
+                running = self._open.get(camera.id)
+                if running and running.poll() is None:
+                    focus(running.pid)
+                    return
+                pending = self._opening.get(camera.id)
+                if pending is None:
+                    done = self._opening[camera.id] = threading.Event()
+                    break
+            # Someone else is opening this camera; then focus their window, or try
+            # ourselves if that opening failed.
+            if not pending.wait(self.OPEN_WAIT):
+                raise RuntimeError("the camera is still being opened")
+        try:
+            url = stream_url(session, camera)
+            process = open_player(url, f"{camera.name} · Stationeye")
+            with self._lock:
+                self._open[camera.id] = process
+        finally:
+            with self._lock:
+                self._opening.pop(camera.id, None)
+            done.set()
         focus_when_mapped(process.pid)
 
 

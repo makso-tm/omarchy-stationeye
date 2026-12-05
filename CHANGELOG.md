@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-06
+
+Fixes from a code review.
+
+### Fixed
+- Stills keep refreshing after one could not be saved (for example a full disk);
+  that camera recovers on its own once storage is writable again (#6).
+- An error listing events no longer takes cameras, stills and live view offline:
+  alerts pause and are retried with a growing wait of up to 60 s (#7).
+- A settings file that is not valid UTF-8 or cannot be read is reported in the
+  panel instead of crashing the daemon, and the connect form can replace it.
+  The daemon also survives unexpected errors while connecting or checking (#8).
+- Motion on a muted camera no longer lights up the bar; it keeps its tile badge
+  and stays in the event list (#9).
+- Opening the same camera twice in quick succession starts one player, not two
+  (#10).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

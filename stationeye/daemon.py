@@ -29,6 +29,7 @@ from . import PROTOCOL, VERSION, config, eventlog, playback, keyring, live, net,
 
 CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-alive)
 EVENT_POLL = 3.0           # seconds between checks for new recordings
+EVENT_BACKOFF_MAX = 60.0   # seconds: longest wait between event checks that keep failing
 EVENT_PAGE = 30            # recordings asked for per check
 HISTORY = 20               # past alerts sent to the panel after connecting
 KNOWN_EVENTS = 400
@@ -87,6 +88,8 @@ class Daemon:
         self.known: dict[str, syno.Event] = {}
         self.seeded = False
         self.next_events = float("inf")
+        self.event_backoff = EVENT_POLL
+        self.event_error = ""
         # Home Mode as last read (None: unknown, or this NAS has none), and the event log.
         self.home: bool | None = None
         self.log_events = False
@@ -211,8 +214,22 @@ class Daemon:
             self.next_refresh = self.next_events = float("inf")
             return
         except (net.NetError, syno.ApiError) as err:
-            self.offline(str(err))
+            # Only alerts are affected: cameras, stills and live view keep the session.
+            # A network error may mean the NAS is gone: check the camera list right away,
+            # which goes offline if that fails too.
+            if isinstance(err, net.NetError):
+                self.next_refresh = time.monotonic()
+            message = str(err)
+            if message != self.event_error:
+                self.event_error = message
+                self.log(f"events: {message}; retrying in {self.event_backoff:g}s")
+            self.next_events = time.monotonic() + self.event_backoff
+            self.event_backoff = min(self.event_backoff * 2, EVENT_BACKOFF_MAX)
             return
+        if self.event_error:
+            self.log("events: working again")
+            self.event_error = ""
+        self.event_backoff = EVENT_POLL
         self.next_events = time.monotonic() + EVENT_POLL
         now = int(time.time() * 1000)
         seeding = not self.seeded
@@ -369,8 +386,18 @@ class Daemon:
             return
         path = Path(self.snapshot_path(camera.id))
         tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        try:
+            self.snap_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        except OSError as err:
+            # Only this still is lost; the next round tries again.
+            self.log(f"snapshot {camera.id}: cannot save: {err.strerror or err}")
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return
         seq = self.seq.get(camera.id, 0) + 1
         self.seq[camera.id] = seq
         self.out("snapshot", camera=camera.id, seq=seq)
@@ -383,7 +410,11 @@ class Daemon:
                 self.watch_event.clear()
                 while self.watching and self.session and not self.stopping:
                     started = time.monotonic()
-                    list(pool.map(self.fetch_snapshot, list(self.cameras)))
+                    for future in [pool.submit(self.fetch_snapshot, c) for c in list(self.cameras)]:
+                        try:
+                            future.result()
+                        except Exception as err:  # one camera's failure must not end the loop
+                            self.log(f"snapshot: {type(err).__name__}: {err}")
                     wait = max(0.2, self.interval - (time.monotonic() - started))
                     if self.watch_event.wait(wait):
                         self.watch_event.clear()
@@ -647,11 +678,25 @@ class Daemon:
         if self.session and time.monotonic() >= self.next_events:
             self.poll_events()
 
+    def guarded(self, step, *args) -> None:
+        """Runs one step of the loop; a bug in it is reported, and the daemon keeps going
+        (a restart by the shell would only hit it again)."""
+        try:
+            step(*args)
+        except Exception as err:
+            name = args[0].get("cmd") if args and isinstance(args[0], dict) else step.__name__
+            self.log(f"{name}: {type(err).__name__}: {err}")
+            if self.next_refresh <= time.monotonic():
+                self.next_refresh = time.monotonic() + self.backoff
+                self.backoff = min(self.backoff * 2, BACKOFF_MAX)
+            if self.next_events <= time.monotonic():
+                self.next_events = time.monotonic() + EVENT_POLL
+
     def run(self) -> int:
         self.out("hello", version=VERSION, protocol=PROTOCOL)
         threading.Thread(target=self.read_stdin, daemon=True).start()
         threading.Thread(target=self.snapshot_loop, daemon=True).start()
-        self.connect()
+        self.guarded(self.connect)
         while True:
             timeout = max(0.0, min(self.next_refresh, self.next_events) - time.monotonic())
             try:
@@ -661,11 +706,8 @@ class Daemon:
             if msg is None:
                 break
             if msg:
-                try:
-                    self.handle(msg)
-                except Exception as err:  # keep the daemon alive; the shell would restart it anyway
-                    self.log(f"{msg.get('cmd')}: {type(err).__name__}: {err}")
-            self.tick()
+                self.guarded(self.handle, msg)
+            self.guarded(self.tick)
         self.stopping = True
         self.watch_event.set()
         if self.session:

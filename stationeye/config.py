@@ -182,6 +182,10 @@ def load(path: Path | None = None) -> Config:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return Config()
+    except UnicodeDecodeError:
+        raise ConfigError("the file is not valid UTF-8; save the connect form again") from None
+    except OSError as err:
+        raise ConfigError(f"cannot read it: {err.strerror or err}") from None
     return parse(text)
 
 
