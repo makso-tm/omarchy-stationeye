@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import "Alerts.js" as Alerts
+import "SetupLoad.js" as SetupLoad
 
 // The long-lived half of the plugin. Runs `stationeye watch` (Python, straight from this
 // folder), mirrors its JSON-lines stream into bindable state, and passes the panel's
@@ -84,6 +85,8 @@ Item {
   property bool setupOpen: false
   property string setupBusy: ""     // "" | load | probe | save
   property var setupLoaded: null
+  // The form asked for the saved settings and has not had them yet.
+  property bool setupLoadPending: false
   property var setupProbe: null
   property var setupSaved: null
 
@@ -264,11 +267,13 @@ Item {
     setupProbe = null
     setupSaved = null
     setupOpen = true
+    setupLoadPending = true
     setupStep("load", {})
   }
 
   function closeSetup() {
     setupOpen = false
+    setupLoadPending = false
     setupProbe = null
     setupSaved = null
   }
@@ -293,7 +298,10 @@ Item {
 
   function handleSetup(msg) {
     if (setupBusy === msg.op) setupBusy = ""
-    if (msg.op === "load") setupLoaded = msg
+    if (msg.op === "load") {
+      setupLoadPending = false
+      if (!SetupLoad.sameLoad(setupLoaded, msg)) setupLoaded = msg
+    }
     else if (msg.op === "probe") setupProbe = msg
     else if (msg.op === "save") {
       setupSaved = msg
@@ -330,6 +338,7 @@ Item {
       }
       pushAlerts()
       if (watching) pushWatch()
+      if (SetupLoad.needsReload(setupOpen, setupLoadPending)) setupStep("load", {})
       break
     case "status":
       version = msg.version ? String(msg.version) : version
