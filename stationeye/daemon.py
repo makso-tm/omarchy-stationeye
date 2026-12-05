@@ -369,8 +369,18 @@ class Daemon:
             return
         path = Path(self.snapshot_path(camera.id))
         tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        try:
+            self.snap_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        except OSError as err:
+            # Only this still is lost; the next round tries again.
+            self.log(f"snapshot {camera.id}: cannot save: {err.strerror or err}")
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return
         seq = self.seq.get(camera.id, 0) + 1
         self.seq[camera.id] = seq
         self.out("snapshot", camera=camera.id, seq=seq)
@@ -383,7 +393,11 @@ class Daemon:
                 self.watch_event.clear()
                 while self.watching and self.session and not self.stopping:
                     started = time.monotonic()
-                    list(pool.map(self.fetch_snapshot, list(self.cameras)))
+                    for future in [pool.submit(self.fetch_snapshot, c) for c in list(self.cameras)]:
+                        try:
+                            future.result()
+                        except Exception as err:  # one camera's failure must not end the loop
+                            self.log(f"snapshot: {type(err).__name__}: {err}")
                     wait = max(0.2, self.interval - (time.monotonic() - started))
                     if self.watch_event.wait(wait):
                         self.watch_event.clear()

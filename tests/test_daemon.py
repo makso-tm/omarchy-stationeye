@@ -116,3 +116,69 @@ class Cameras(Harness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SnapshotFailures(unittest.TestCase):
+    """#6: a still that cannot be saved does not stop the refresh."""
+
+    def setUp(self):
+        import io, os, tempfile
+        from pathlib import Path
+        from unittest import mock
+        from stationeye import daemon, syno
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp.name, "XDG_STATE_HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.stream = io.StringIO()
+        self.d = daemon.Daemon(daemon.Out(self.stream), Path(tmp.name) / "env")
+        self.d.session = mock.Mock()
+        self.d.session.snapshot.return_value = b"\xff\xd8still"
+        self.cams = [syno.Camera("7", "A", True, True, 1), syno.Camera("8", "B", True, True, 1)]
+
+    def snapshots(self):
+        import json
+        return [m["camera"] for m in map(json.loads, self.stream.getvalue().splitlines()) if m["t"] == "snapshot"]
+
+    def test_one_camera_failing_to_save_spares_the_others_and_recovers(self):
+        import os
+        from unittest import mock
+        real = os.replace
+
+        def replace(src, dst):
+            if str(dst).endswith("/7.jpg"):
+                raise OSError(28, "No space left on device")
+            return real(src, dst)
+
+        with mock.patch("os.replace", side_effect=replace):
+            for cam in self.cams:
+                self.d.fetch_snapshot(cam)
+        self.assertEqual(self.snapshots(), ["8"])
+        self.assertFalse(any(p.suffix == ".tmp" for p in self.d.snap_dir.iterdir()))
+        self.d.fetch_snapshot(self.cams[0])            # storage is writable again
+        self.assertEqual(self.snapshots(), ["8", "7"])
+
+    def test_the_refresh_loop_survives_an_unexpected_error(self):
+        import threading
+        from unittest import mock
+        self.d.cameras = self.cams
+        self.d.interval = 1.0
+        calls = []
+
+        def fetch(cam):
+            calls.append(cam.id)
+            if len(calls) == 1:
+                raise RuntimeError("boom")
+            if len(calls) >= 4:
+                self.d.watching = False
+                self.d.stopping = True
+                self.d.watch_event.set()
+
+        with mock.patch.object(self.d, "fetch_snapshot", side_effect=fetch):
+            self.d.watching = True
+            self.d.watch_event.set()
+            loop = threading.Thread(target=self.d.snapshot_loop, daemon=True)
+            loop.start()
+            loop.join(10)
+        self.assertGreaterEqual(len(calls), 4, "the loop went on after the error")
