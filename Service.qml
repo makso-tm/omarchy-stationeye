@@ -13,7 +13,7 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: "io.github.makso-tm.stationeye"
-  readonly property int protocol: 2
+  readonly property int protocol: 3
   readonly property string home: Quickshell.env("HOME")
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
   readonly property string program: pluginDir + "/bin/stationeye"
@@ -38,7 +38,17 @@ Item {
   // Omarchy's Do Not Disturb. Its notification server already files our notifications
   // straight into history while it is on; the icon stays calm too.
   property bool dnd: false
-  readonly property bool quiet: silenced || dnd
+
+  // Surveillance Station's Home Mode, as the daemon last read it.
+  property bool homeAvailable: false
+  property bool homeOn: false
+  property bool homeBusy: false
+  property string homeError: ""
+  readonly property bool homeSilences: settings.homeModeSilences !== false
+  readonly property bool homeQuiet: homeAvailable && homeOn && homeSilences
+  readonly property bool eventLog: settings.eventLog === true
+
+  readonly property bool quiet: silenced || dnd || homeQuiet
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -140,8 +150,9 @@ Item {
     send({
       cmd: "alerts",
       desktop: desktop,
-      silenced: silenced,
+      silenced: silenced || homeQuiet,
       muted: muted,
+      log: eventLog,
       labels: { motion: strings.t("kind.motion"), event: strings.t("kind.event") }
     })
   }
@@ -176,6 +187,17 @@ Item {
   function toggleSilence() {
     if (silenced) resume()
     else silence(0)
+  }
+
+  function setHome(on) {
+    if (!homeAvailable || homeBusy) return
+    homeBusy = true
+    homeError = ""
+    send({ cmd: "home", on: on === true })
+  }
+
+  function toggleHome() {
+    setHome(!homeOn)
   }
 
   function openLatest() {
@@ -289,6 +311,7 @@ Item {
       via = msg.via ? String(msg.via) : ""
       setState(String(msg.state), msg.message ? String(msg.message) : "")
       if (msg.state === "online") _backoff = 2000
+      else { homeAvailable = false; homeBusy = false }
       if (msg.state === "unconfigured" && !setupOpen) openSetup()
       break
     case "setup":
@@ -305,6 +328,12 @@ Item {
       break
     case "event":
       handleEvent(msg)
+      break
+    case "home":
+      homeAvailable = msg.available === true
+      homeOn = msg.on === true
+      homeBusy = false
+      homeError = typeof msg.message === "string" ? msg.message.slice(0, 300) : ""
       break
     case "live":
       liveError = msg.ok ? "" : String(msg.message || "")
@@ -370,6 +399,8 @@ Item {
 
   function daemonExited(code) {
     active = ({})
+    homeAvailable = false
+    homeBusy = false
     if (_stopping) return
     if (_restartPending) {
       _restartPending = false
@@ -386,6 +417,8 @@ Item {
   onDesktopChanged: Qt.callLater(pushAlerts)
   onMutedChanged: Qt.callLater(pushAlerts)
   onSilencedChanged: Qt.callLater(pushAlerts)
+  onHomeQuietChanged: Qt.callLater(pushAlerts)
+  onEventLogChanged: Qt.callLater(pushAlerts)
 
   // ------------------------------------------------------------ processes
 
@@ -467,6 +500,15 @@ Item {
     function latest(): string { root.openLatest(); return "ok" }
     function silence(minutes: string): string { root.silence(minutes); return "ok" }
     function resume(): string { root.resume(); return "ok" }
+    function homeMode(state: string): string {
+      if (!root.homeAvailable) return "unavailable"
+      if (state === "on") root.setHome(true)
+      else if (state === "off") root.setHome(false)
+      else if (state === "toggle" || state === "") root.toggleHome()
+      else return root.homeOn ? "on" : "off"
+      return "ok"
+    }
+    function toggleHome(): string { return homeMode("toggle") }
     function toggleSilence(): string { root.toggleSilence(); return root.silenced ? "silenced" : "alerting" }
     function restart(): string { root.restart(); return "ok" }
     function setup(): string { root.setup(); return "ok" }

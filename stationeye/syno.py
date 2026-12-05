@@ -23,6 +23,11 @@ WANTED = {
     "SYNO.SurveillanceStation.Camera": 9,
     "SYNO.SurveillanceStation.Event": 5,
 }
+# Used when the NAS has them; Stationeye works without.
+OPTIONAL = {
+    "SYNO.SurveillanceStation.HomeMode": 1,
+}
+HOME_MODE = "SYNO.SurveillanceStation.HomeMode"
 
 # Codes every API shares.
 COMMON_ERRORS = {
@@ -189,16 +194,18 @@ class Session:
     def _discover(self, host: Host) -> None:
         resp = self._post(host, "query.cgi", {
             "api": "SYNO.API.Info", "version": 1, "method": "query",
-            "query": ",".join(WANTED),
+            "query": ",".join([*WANTED, *OPTIONAL]),
         })
         data = self._json("SYNO.API.Info", resp)
         if not data.get("success"):
             raise self._error("SYNO.API.Info", data)
         apis = data.get("data") or {}
         versions = {}
-        for name, wanted in WANTED.items():
+        for name, wanted in [*WANTED.items(), *OPTIONAL.items()]:
             info = apis.get(name)
             if not isinstance(info, dict):
+                if name in OPTIONAL:
+                    continue
                 if name == "SYNO.API.Auth":
                     raise net.NetError("this does not look like a Synology NAS")
                 raise net.NetError("Surveillance Station is not installed or not running")
@@ -331,6 +338,24 @@ class Session:
         if not resp.content_type.startswith("image/"):
             raise net.NetError(f"snapshot: unexpected {resp.content_type or 'answer'}")
         return resp.body
+
+    def has(self, api: str) -> bool:
+        """Whether the NAS offers `api`; learned when logging in."""
+        if not self.versions:
+            self.login()
+        return api in self.versions
+
+    def home_mode(self) -> bool | None:
+        """Whether Home Mode is on; None when this NAS has no Home Mode."""
+        if not self.has(HOME_MODE):
+            return None
+        data = self.call(HOME_MODE, "GetInfo", need_mobiles="false")
+        return data.get("on") is True
+
+    def set_home_mode(self, on: bool) -> None:
+        if not self.has(HOME_MODE):
+            raise ApiError(HOME_MODE, 102, "this Surveillance Station has no Home Mode")
+        self.call(HOME_MODE, "Switch", on="true" if on else "false")
 
     def events(self, limit: int = 30) -> list[Event]:
         """The newest recordings, newest first."""

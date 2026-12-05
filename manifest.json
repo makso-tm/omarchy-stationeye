@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.makso-tm.stationeye",
   "name": "Stationeye",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "makso-tm",
   "license": "MIT",
   "description": "Synology Surveillance Station in the bar: motion alerts with a still, a grid of camera snapshots and one-click live feeds.",
@@ -29,7 +29,9 @@
       "snapshotIntervalSec": 3,
       "desktop": true,
       "recentEvents": 5,
-      "muted": []
+      "muted": [],
+      "homeModeSilences": true,
+      "eventLog": false
     },
     "schema": [
       {
@@ -58,6 +60,20 @@
         "max": 20,
         "step": 1,
         "defaultValue": 5
+      },
+      {
+        "key": "homeModeSilences",
+        "type": "boolean",
+        "label": "Quiet in Home Mode",
+        "description": "No notifications while Surveillance Station's Home Mode is on; events are still listed.",
+        "defaultValue": true
+      },
+      {
+        "key": "eventLog",
+        "type": "boolean",
+        "label": "Event log",
+        "description": "Append each event to ~/.local/state/stationeye/events.jsonl (JSON Lines).",
+        "defaultValue": false
       }
     ]
   },

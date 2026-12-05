@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-05
+
+### Added
+- Home Mode: a switch in the panel (and `h`) for Surveillance Station's Home
+  Mode, read every 30 s so a change made in DS cam or the web UI shows up. A
+  house icon in the bar while it keeps alerts quiet. If the account may not
+  switch it, the panel says which setting to change.
+- Setting `homeModeSilences` (default `true`): no notifications while Home Mode
+  is on; events are still listed.
+- Event log: with `eventLog` on, each event is appended to
+  `~/.local/state/stationeye/events.jsonl` (JSON Lines, mode 600). It stays a
+  single file of at most 5 MiB: the older half is dropped when it would grow past.
+- IPC `homeMode on|off|toggle|status` and `toggleHome`.
+
+### Changed
+- Daemon protocol 3: restart the shell after updating.
+- Surveillance Station without Home Mode still works; the switch is hidden.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

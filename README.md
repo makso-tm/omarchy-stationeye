@@ -96,6 +96,7 @@ You can also set up from a terminal: `bin/stationeye setup` in the plugin folder
 | | `1`–`9` | Live feed of camera 1–9 |
 | | `m` | Mute or unmute the camera under the cursor |
 | | `s` | Silence or wake alerts |
+| | `h` | Switch Home Mode |
 | | `r` | Reconnect |
 | | Esc | Close |
 
@@ -104,6 +105,7 @@ You can also set up from a terminal: `bin/stationeye setup` in the plugin folder
 | Motion sensor, highlighted | A camera sees motion right now |
 | Camera with a number | Connected; that many events since you last opened the panel |
 | Crossed-out motion sensor | Alerts are silenced |
+| House | Home Mode is on and keeps notifications quiet |
 | Camera | Connected |
 | Camera, dimmed | Starting or connecting |
 | Crossed-out camera, highlighted | Not reachable, login failed or certificate changed: open the panel to see why |
@@ -131,6 +133,38 @@ starts.
 Events that happened while Stationeye was not running don't pop up; the panel
 lists the latest ones after it connects.
 
+### Home Mode
+
+Surveillance Station's Home Mode switches to another recording schedule and
+notification profile while someone is at home. The panel's Home Mode row (or
+`h`) switches it; a change made in DS cam or the web UI shows up within 30
+seconds. While it is on, Stationeye sends no notifications (turn
+`homeModeSilences` off to keep them); events are still listed.
+
+Switching needs a privilege profile that allows Home Mode. If the account may
+not, the row says so; allow it in **Surveillance Station › User › Privilege
+Profile**. A Surveillance Station without Home Mode just hides the row.
+
+### Event log
+
+With `eventLog` on, every event is appended to
+`~/.local/state/stationeye/events.jsonl`, one JSON object per line:
+
+```json
+{"ts":1796500000000,"phase":"start","id":"9247120","camera":"24","camera_name":"Garden","kind":"motion","start":1796499992000,"end":null}
+```
+
+`phase` is `start` when an event begins and `end` when it is over (an event
+first seen after it ended only has `end`). Times are milliseconds since the epoch. The file is
+readable only by you and never grows past 5 MiB: when it would, the older half is
+dropped, so it stays a single file. It holds no
+addresses, passwords or stream addresses. Events listed after connecting are
+not written again.
+
+```bash
+tail -F ~/.local/state/stationeye/events.jsonl | jq -r 'select(.phase=="start") | .camera_name'
+```
+
 ### Live video
 
 Live feeds use Surveillance Station's RTSP server (port 554). It sends the stream
@@ -149,6 +183,7 @@ omarchy-shell io.github.makso-tm.stationeye latest        # live feed of the lat
 omarchy-shell io.github.makso-tm.stationeye silence 60    # silence alerts for 60 minutes (0 = until woken)
 omarchy-shell io.github.makso-tm.stationeye resume        # wake alerts
 omarchy-shell io.github.makso-tm.stationeye toggleSilence # silence until woken, or wake
+omarchy-shell io.github.makso-tm.stationeye homeMode toggle # Home Mode: on, off, toggle or status
 omarchy-shell io.github.makso-tm.stationeye cameras       # list cameras
 omarchy-shell io.github.makso-tm.stationeye reload        # reconnect
 omarchy-shell io.github.makso-tm.stationeye status        # connection status
@@ -162,6 +197,7 @@ add bindings to `~/.config/hypr/bindings.lua`, for example:
 o.bind("SUPER + ALT + C", "Cameras", { ipc = "io.github.makso-tm.stationeye.toggle" })
 o.bind("SUPER + ALT + V", "Latest camera live", { ipc = "io.github.makso-tm.stationeye.latest" })
 o.bind("SUPER + ALT + X", "Silence camera alerts", { ipc = "io.github.makso-tm.stationeye.toggleSilence" })
+o.bind("SUPER + ALT + H", "Surveillance Home Mode", { ipc = "io.github.makso-tm.stationeye.toggleHome" })
 ```
 
 Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
@@ -175,6 +211,8 @@ Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
 | `desktop` | `true` | Show notifications; `false` keeps alerts to the icon and the panel |
 | `recentEvents` | `5` | How many events the panel lists (0–20; 0 hides them) |
 | `muted` | `[]` | Camera ids that never alert |
+| `homeModeSilences` | `true` | No notifications while Home Mode is on |
+| `eventLog` | `false` | Append events to `~/.local/state/stationeye/events.jsonl` |
 
 ```bash
 omarchy bar set io.github.makso-tm.stationeye snapshotIntervalSec 5 --json
@@ -191,7 +229,7 @@ in this repository.
 
 ```bash
 omarchy plugin remove io.github.makso-tm.stationeye
-rm -r ~/.config/stationeye "$XDG_RUNTIME_DIR/stationeye"
+rm -r ~/.config/stationeye ~/.local/state/stationeye "$XDG_RUNTIME_DIR/stationeye"
 secret-tool clear application stationeye
 ```
 
@@ -205,12 +243,13 @@ In DSM you can then delete the Stationeye account.
   only when you open a camera.
 - **Background processes:** `stationeye watch` (Python), run by the shell while the
   plugin is enabled. It logs in, checks for new recordings every 3 seconds,
-  refreshes the camera list every 30 seconds, and fetches stills while the panel
+  refreshes the camera list and reads Home Mode every 30 seconds, and fetches stills while the panel
   is open and for each notification. `mpv`, one per open live feed;
   `notify-send` for each notification.
 - **Files:** `~/.config/stationeye/env` (mode 600); camera stills and the last
   20 notification stills in `$XDG_RUNTIME_DIR/stationeye/` (in memory, gone after
-  logout).
+  logout); with `eventLog` on, `~/.local/state/stationeye/events.jsonl` (mode 600).
+- **NAS changes:** only when you switch Home Mode. Everything else only reads.
 - **Secrets:** the DSM password and the 2-step verification device token in the
   GNOME keyring (`application=stationeye`). The password goes to `secret-tool` and
   to the NAS only, and the live stream address to `mpv` on stdin, so neither appears
@@ -225,13 +264,13 @@ omarchy plugin validate .
 omarchy agent look plugin .
 ```
 
-After editing Python, run `omarchy-shell io.github.makso-tm.stationeye restart`;
-QML reloads on its own.
+After editing Python, run `omarchy-shell io.github.makso-tm.stationeye restart`.
+`BarWidget.qml` reloads on its own; after editing `Service.qml`, run
+`omarchy restart shell`.
 
 ## Roadmap
 
-1. **0.3** Home Mode toggle, JSON Lines event log.
-2. **0.4** PTZ presets, latest recording playback, tests against a mock
+1. **0.4** PTZ presets, latest recording playback, tests against a mock
    Surveillance Station, marketplace release.
 
 ## License
