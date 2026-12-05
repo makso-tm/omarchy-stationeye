@@ -281,6 +281,21 @@ class Daemon(unittest.TestCase):
         self.addCleanup(self.nas.stop)
         self.expect(lambda m: m["t"] == "status" and m["state"] == "online", timeout=15, what="online")
 
+    def test_unreadable_settings_are_reported_and_fixable(self):
+        """#8: malformed settings keep the daemon alive and the connect form can replace them."""
+        env_file = Path(self.env["XDG_CONFIG_HOME"]) / "stationeye" / "env"
+        env_file.write_bytes(b"STATIONEYE_HOST=\xff\xfe\n")
+        self.start()
+        msg = self.expect(lambda m: m["t"] == "status" and m["state"] == "unconfigured", what="status")
+        self.assertIn("UTF-8", msg["message"])
+        self.send(cmd="setup.save", host=f"127.0.0.1:{self.nas.port}",
+                  pin=mock_nas.fingerprint(self.cert), user="viewer", password="secret", fallbacks=[])
+        saved = self.expect(lambda m: m["t"] == "setup" and m.get("op") == "save", what="save")
+        self.assertTrue(saved["ok"], saved)
+        self.expect(lambda m: m["t"] == "status" and m["state"] == "online", what="online")
+        self.assertIn("STATIONEYE_USER=viewer", env_file.read_text())
+        self.assertIsNone(self.proc.poll())
+
     def test_two_step_login_needs_the_connect_form(self):
         self.nas.state.otp_required = True
         self.start()

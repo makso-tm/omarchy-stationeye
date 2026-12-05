@@ -675,11 +675,25 @@ class Daemon:
         if self.session and time.monotonic() >= self.next_events:
             self.poll_events()
 
+    def guarded(self, step, *args) -> None:
+        """Runs one step of the loop; a bug in it is reported, and the daemon keeps going
+        (a restart by the shell would only hit it again)."""
+        try:
+            step(*args)
+        except Exception as err:
+            name = args[0].get("cmd") if args and isinstance(args[0], dict) else step.__name__
+            self.log(f"{name}: {type(err).__name__}: {err}")
+            if self.next_refresh <= time.monotonic():
+                self.next_refresh = time.monotonic() + self.backoff
+                self.backoff = min(self.backoff * 2, BACKOFF_MAX)
+            if self.next_events <= time.monotonic():
+                self.next_events = time.monotonic() + EVENT_POLL
+
     def run(self) -> int:
         self.out("hello", version=VERSION, protocol=PROTOCOL)
         threading.Thread(target=self.read_stdin, daemon=True).start()
         threading.Thread(target=self.snapshot_loop, daemon=True).start()
-        self.connect()
+        self.guarded(self.connect)
         while True:
             timeout = max(0.0, min(self.next_refresh, self.next_events) - time.monotonic())
             try:
@@ -689,11 +703,8 @@ class Daemon:
             if msg is None:
                 break
             if msg:
-                try:
-                    self.handle(msg)
-                except Exception as err:  # keep the daemon alive; the shell would restart it anyway
-                    self.log(f"{msg.get('cmd')}: {type(err).__name__}: {err}")
-            self.tick()
+                self.guarded(self.handle, msg)
+            self.guarded(self.tick)
         self.stopping = True
         self.watch_event.set()
         if self.session:

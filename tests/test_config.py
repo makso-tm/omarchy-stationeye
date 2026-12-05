@@ -54,5 +54,25 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual(cfg.user, "v")
 
 
+
+class Unreadable(unittest.TestCase):
+    """#8: a settings file that cannot be read is a ConfigError, not a crash."""
+
+    def test_invalid_utf8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "env"
+            path.write_bytes(b"STATIONEYE_USER=\xff\n")
+            with self.assertRaises(config.ConfigError) as ctx:
+                config.load(path)
+            self.assertIn("UTF-8", str(ctx.exception))
+
+    def test_read_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "env"
+            path.mkdir()                      # reading a directory fails with EISDIR
+            with self.assertRaises(config.ConfigError):
+                config.load(path)
+
+
 if __name__ == "__main__":
     unittest.main()
