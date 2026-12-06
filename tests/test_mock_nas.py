@@ -286,6 +286,25 @@ class Daemon(unittest.TestCase):
         self.expect(lambda m: m["t"] == "status" and m["state"] == "offline", what="offline")
         self.expect(lambda m: m["t"] == "status" and m["state"] == "online", timeout=5, what="online")
 
+    def test_reconnecting_sends_the_history_again(self):
+        """#21: after a reconnect the current events come again as history, without alerts."""
+        now = int(time.time())
+        self.nas.state.add_event(700, 7, now - 600, recording=False, stop=now - 590)
+        self.nas.state.add_event(701, 8, now - 30)                  # still recording
+        self.online()
+        self.send(cmd="alerts", desktop=True, silenced=False, muted=[])
+        first = {self.expect(lambda m: m["t"] == "event", what="seed")["id"] for _ in range(2)}
+        self.assertEqual(first, {"700", "701"})
+        self.nas.state.end_event(701, now)
+        self.send(cmd="reload")
+        self.expect(lambda m: m["t"] == "status" and m["state"] == "connecting", what="connecting")
+        again = [self.expect(lambda m: m["t"] == "event", what="seed again") for _ in range(2)]
+        self.assertEqual({m["id"] for m in again}, {"700", "701"})
+        self.assertTrue(all(m["seed"] for m in again))
+        self.assertEqual({m["id"]: m["phase"] for m in again}["701"], "end")
+        time.sleep(1)
+        self.assertEqual(self.log_lines("notify"), [])
+
     def test_relogin_after_the_session_expires(self):
         self.online()
         self.nas.state.expire_sessions()

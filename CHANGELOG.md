@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-06
+
+### Fixed
+- "Recent events" starts afresh whenever Stationeye connects (a restart, a
+  reload, the NAS coming back, or another NAS saved in the connect form): no more
+  events without a camera name from before, and no finished event stuck on
+  "now". Events from before the reconnect still do not pop up (#21).
+
 ## [0.4.2] - 2026-12-06
 
 Fixes from a code review.
