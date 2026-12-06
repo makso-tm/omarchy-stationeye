@@ -70,6 +70,9 @@ remembers this computer.
 omarchy plugin add https://github.com/makso-tm/omarchy-stationeye.git --enable
 ```
 
+Stationeye is also listed in the
+[Omarchy plugin marketplace](https://omarchyplugins.com/plugin.html?id=io.github.makso-tm.stationeye).
+
 The icon appears on the right of the bar. Click it: until Stationeye is set up, the
 panel opens on its connect form.
 
@@ -305,8 +308,7 @@ After editing Python, run `omarchy-shell io.github.makso-tm.stationeye restart`.
 
 ## Roadmap
 
-1. Release on the Omarchy plugin marketplace.
-2. Later: PTZ presets, once there is a PTZ camera to test them with.
+- PTZ presets, once there is a PTZ camera to test them with.
 
 ## License
 
