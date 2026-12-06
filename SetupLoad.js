@@ -1,6 +1,6 @@
 .pragma library
 // When the connect form asks the daemon for the saved settings again. Plain functions so
-// tests/setup-load.test.js can run them in node.
+// tests/connect-form.test.js can run them in node.
 
 // The form is open and its settings never arrived: the daemon was restarting when it
 // opened, or exited before answering. A new daemon's hello asks again.

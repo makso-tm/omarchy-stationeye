@@ -1,5 +1,5 @@
 // Tests for SetupLoad.js: the connect form gets its saved settings after a daemon restart (#19).
-// Run: node tests/setup-load.test.js
+// Run: node tests/connect-form.test.js
 "use strict"
 const assert = require("assert")
 const fs = require("fs")
@@ -25,4 +25,4 @@ assert.strictEqual(SetupLoad.sameLoad(saved, Object.assign({}, saved, { user: "o
 assert.strictEqual(SetupLoad.sameLoad(saved, Object.assign({}, saved, { fallbacks: [] })), false)
 assert.strictEqual(SetupLoad.sameLoad(null, saved), false)
 
-console.log("setup-load.test.js: ok")
+console.log("connect-form.test.js: ok")
