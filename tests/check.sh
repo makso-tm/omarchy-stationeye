@@ -80,6 +80,18 @@ sys.exit(1 if bad else 0)
 PY
 done
 
+step "changelog fragments"
+for f in changelog.d/*; do
+  name=${f#changelog.d/}
+  [ "$name" = README.md ] && continue
+  [[ "$name" =~ ^[0-9]+-[a-z0-9-]+\.md$ ]] || { fail "$f: name must be <issue>-<short-description>.md"; continue; }
+  bad=$(grep -nvE '^(### (Added|Changed|Fixed|Removed|Security|Breaking)|- .+|  .+|)$' "$f" || true)
+  [ -z "$bad" ] || fail "$f: only Keep a Changelog headings and bullets: $bad"
+  grep -qE '^### ' "$f" || fail "$f: no section heading"
+  grep -qE '^- ' "$f" || fail "$f: no entry"
+done
+echo "ok"
+
 step "manifest version matches the package and the CHANGELOG"
 version=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
 package=$(python3 -c 'import stationeye; print(stationeye.VERSION)')
