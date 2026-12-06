@@ -167,6 +167,9 @@ class Daemon:
         self.watch_event.set()
         self.home = None
         self.read_home()
+        # Start the event history afresh: the first check sends what the NAS has now
+        # (seeded, without alerts), even for events seen before the reconnect.
+        self.known.clear()
         self.seeded = False
         self.poll_events()
 

@@ -343,6 +343,12 @@ Item {
     case "status":
       version = msg.version ? String(msg.version) : version
       via = msg.via ? String(msg.via) : ""
+      // A new connection sends its event history afresh; drop what came before,
+      // which may be from another NAS or still marked as recording.
+      if (msg.state === "connecting") {
+        active = ({})
+        history = []
+      }
       setState(String(msg.state), msg.message ? String(msg.message) : "")
       if (msg.state === "online") _backoff = 2000
       else { homeAvailable = false; homeBusy = false }
