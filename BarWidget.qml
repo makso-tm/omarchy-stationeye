@@ -104,6 +104,7 @@ Panel {
     if (unseen > 0) text += " · " + strings.tn("tooltip.unseen", unseen).arg(Commons.I18n.formatNumber(unseen))
     if (silenced) text += " · " + strings.t("tooltip.silenced")
     if (homeOn) text += " · " + strings.t("tooltip.home")
+    if (root.service && root.service.eventError !== "") text += " · " + strings.t("tooltip.noAlerts")
     return text
   }
 
@@ -595,6 +596,17 @@ Panel {
               text: strings.t("events")
               foreground: root.foreground
               fontFamily: root.fontFamily
+            }
+
+            Text {
+              visible: root.online && root.service !== null && root.service.eventError !== ""
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.service ? strings.t("events.unavailable").arg(root.service.eventError) : ""
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
             }
 
             Repeater {

@@ -228,6 +228,34 @@ class Daemon(unittest.TestCase):
             time.sleep(0.1)
         self.assertFalse(path.exists(), "the recording is deleted once mpv exits")
 
+    def test_cut_short_recording_is_not_played(self):
+        """#28: a download that ends before its Content-Length is an error, not a recording."""
+        now = int(time.time())
+        self.nas.state.add_event(310, 7, now - 60, recording=False, stop=now - 30)
+        self.nas.state.recordings["310"] = mock_nas.MP4
+        self.nas.state.cut_short.add("310")
+        self.online()
+        self.expect(lambda m: m["t"] == "event" and m["id"] == "310", what="seeded event")
+        self.send(cmd="play", event="310")
+        msg = self.expect(lambda m: m["t"] == "play" and m["phase"] in ("error", "open"), what="play result")
+        self.assertEqual(msg["phase"], "error")
+        self.assertIn("ended after", msg["message"])
+        self.assertEqual(self.log_lines("mpv"), [])
+        folder = self.runtime / "stationeye" / "recordings"
+        self.assertEqual(list(folder.iterdir()) if folder.exists() else [], [])
+
+    def test_recording_without_a_length_plays(self):
+        now = int(time.time())
+        self.nas.state.add_event(320, 7, now - 60, recording=False, stop=now - 30)
+        self.nas.state.recordings["320"] = mock_nas.MP4
+        self.nas.state.unsized.add("320")
+        self.online()
+        self.expect(lambda m: m["t"] == "event" and m["id"] == "320", what="seeded event")
+        self.send(cmd="play", event="320")
+        self.expect(lambda m: m["t"] == "play" and m["phase"] == "open", what="recording open")
+        [run] = self.log_lines("mpv")
+        self.assertEqual(int(run["size"]), len(mock_nas.MP4))
+
     def test_missing_recording_and_ongoing_event(self):
         now = int(time.time())
         self.nas.state.add_event(400, 7, now - 60, recording=False, stop=now - 30)
@@ -242,9 +270,12 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.expect(lambda m: m["t"] == "live", what="live")["camera"], "8")
 
     def test_event_errors_leave_cameras_working(self):
-        """#7: a failing event list pauses alerts only."""
+        """#7: a failing event list pauses alerts only; #26: and the panel is told."""
         self.online()
         self.nas.state.failing[("SYNO.SurveillanceStation.Event", "List")] = 401
+        down = self.expect(lambda m: m["t"] == "events", what="alerts unavailable")
+        self.assertFalse(down["ok"])
+        self.assertTrue(down["message"])
         time.sleep(7)                                      # a few failed checks
         self.assert_still_online()
         self.send(cmd="live", camera="7")
@@ -253,6 +284,7 @@ class Daemon(unittest.TestCase):
         self.expect(lambda m: m["t"] == "snapshot" and m["camera"] == "8", what="snapshot")
         del self.nas.state.failing[("SYNO.SurveillanceStation.Event", "List")]
         self.nas.state.add_event(600, 7, int(time.time()))
+        self.assertTrue(self.expect(lambda m: m["t"] == "events", timeout=15, what="alerts back")["ok"])
         self.expect(lambda m: m["t"] == "event" and m["id"] == "600", timeout=15, what="event after recovery")
 
     def wait_for(self, check, timeout=10.0, what=""):

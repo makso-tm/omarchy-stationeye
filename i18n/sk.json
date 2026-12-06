@@ -77,5 +77,7 @@
   "hero.home": "Režim Doma",
   "tooltip.home": "režim Doma",
   "events.loading": "načítava sa…",
-  "events.loadingPercent": "načítava sa %1 %"
+  "events.loadingPercent": "načítava sa %1 %",
+  "events.unavailable": "Upozornenia na pohyb neprichádzajú: %1",
+  "tooltip.noAlerts": "bez upozornení na pohyb"
 }

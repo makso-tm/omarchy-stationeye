@@ -73,5 +73,7 @@
   "hero.home": "Home Mode",
   "tooltip.home": "Home Mode",
   "events.loading": "loading…",
-  "events.loadingPercent": "loading %1 %"
+  "events.loadingPercent": "loading %1 %",
+  "events.unavailable": "Motion alerts are not coming: %1",
+  "tooltip.noAlerts": "no motion alerts"
 }

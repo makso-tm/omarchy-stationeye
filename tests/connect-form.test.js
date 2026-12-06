@@ -25,4 +25,11 @@ assert.strictEqual(SetupLoad.sameLoad(saved, Object.assign({}, saved, { user: "o
 assert.strictEqual(SetupLoad.sameLoad(saved, Object.assign({}, saved, { fallbacks: [] })), false)
 assert.strictEqual(SetupLoad.sameLoad(null, saved), false)
 
+// #27: the first answer after opening the form replaces it even when the settings are
+// unchanged, so discarded edits are gone; later answers while open keep the edits.
+assert.strictEqual(SetupLoad.replacesForm(true, saved, Object.assign({}, saved)), true)
+assert.strictEqual(SetupLoad.replacesForm(false, saved, Object.assign({}, saved)), false)
+assert.strictEqual(SetupLoad.replacesForm(false, saved, Object.assign({}, saved, { host: "x" })), true)
+assert.strictEqual(SetupLoad.replacesForm(false, null, saved), true)
+
 console.log("connect-form.test.js: ok")
