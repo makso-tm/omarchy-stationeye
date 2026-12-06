@@ -68,6 +68,7 @@ class State:
         self.home = False
         self.home_allowed = True
         self.recordings: dict[str, bytes] = {}
+        self.snapshots: dict[str, bytes] = {}       # camera id -> JPEG; JPEG otherwise
         self.errors: dict[tuple[str, str], int] = {}   # (api, method) -> error code, once
         self.failing: dict[tuple[str, str], int] = {}  # (api, method) -> error code, until cleared
         self.calls: list[tuple[str, str]] = []
@@ -166,7 +167,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.ok({"cameras": self.server.state.cameras})
 
     def Camera_GetSnapshot(self, form):
-        return self.answer(JPEG, "image/jpeg")
+        still = self.server.state.snapshots.get(form.get("id", ""), JPEG)
+        return self.answer(still, "image/jpeg")
 
     def Camera_GetLiveViewPath(self, form):
         cam = form.get("idList", "")

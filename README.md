@@ -4,6 +4,11 @@ Synology Surveillance Station in your [Omarchy](https://omarchy.org) bar:
 motion alerts with a still, a grid of camera stills, and one-click live feeds
 in `mpv`.
 
+![The Stationeye panel: six cameras, one of them seeing motion, and recent events](preview.png)
+
+The cameras and stills shown are made up, served by the test Surveillance Station
+in `tests/mock_nas.py`.
+
 Plugin ID: `io.github.makso-tm.stationeye`
 
 ```
@@ -29,12 +34,22 @@ Surveillance Station ──RTSP────────────────�
 
 - Omarchy with its built-in bar (`omarchy-shell`)
 - A Synology NAS with DSM 7 and Surveillance Station 9, reachable from your machine
-- Python 3.11 or newer, `mpv`, `secret-tool` (GNOME keyring), `openssl` and
-  `hyprctl`; all ship with Omarchy
+- The programs below, from these Arch packages. A standard Omarchy install
+  already has them. Without Python the panel says so; without one of the others,
+  only the feature it serves fails, with an error in the panel or the shell log.
 
 ### External dependencies
 
-None. The daemon uses only the Python standard library; nothing is downloaded.
+| Program | Package | Used for |
+|---|---|---|
+| `python3` (3.11 or newer) | `python` | The background daemon (standard library only) |
+| `mpv` | `mpv` | Live video and recordings |
+| `notify-send` | `libnotify` | Motion notifications |
+| `secret-tool` | `libsecret` | Keeping the password in the GNOME keyring |
+| `openssl` | `openssl` | Showing the certificate's names in the connect form |
+| `hyprctl` | `hyprland` | Focusing an already open video window |
+
+Nothing is downloaded at install or run time, and no Python packages are needed.
 
 ### A DSM account for Stationeye
 
@@ -153,7 +168,7 @@ With `eventLog` on, every event is appended to
 `~/.local/state/stationeye/events.jsonl`, one JSON object per line:
 
 ```json
-{"ts":1796500000000,"phase":"start","id":"9247120","camera":"24","camera_name":"Garden","kind":"motion","start":1796499992000,"end":null}
+{"ts":1796500000000,"phase":"start","id":"1234560","camera":"7","camera_name":"Garden","kind":"motion","start":1796499992000,"end":null}
 ```
 
 `phase` is `start` when an event begins and `end` when it is over (an event
@@ -197,7 +212,7 @@ omarchy-shell io.github.makso-tm.stationeye resume        # wake alerts
 omarchy-shell io.github.makso-tm.stationeye toggleSilence # silence until woken, or wake
 omarchy-shell io.github.makso-tm.stationeye homeMode toggle # Home Mode: on, off, toggle or status
 omarchy-shell io.github.makso-tm.stationeye playLatest     # play the latest event's recording
-omarchy-shell io.github.makso-tm.stationeye play 9247315   # play an event's recording by id
+omarchy-shell io.github.makso-tm.stationeye play 1234567   # play an event's recording by id
 omarchy-shell io.github.makso-tm.stationeye cameras       # list cameras
 omarchy-shell io.github.makso-tm.stationeye reload        # reconnect
 omarchy-shell io.github.makso-tm.stationeye status        # connection status
@@ -269,7 +284,8 @@ In DSM you can then delete the Stationeye account.
   GNOME keyring (`application=stationeye`). The password goes to `secret-tool` and
   to the NAS only, and the live stream address to `mpv` on stdin, so neither appears
   in the process list.
-- **Permissions:** no `sudo`; no changes to your Omarchy or Hyprland configuration.
+- **Permissions:** No sudo or pkexec is required. Stationeye changes no Omarchy or
+  Hyprland configuration.
 
 ## Development
 
