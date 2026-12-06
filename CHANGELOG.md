@@ -4,20 +4,6 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## [0.4.4] - 2026-12-06
-
-### Fixed
-- When the NAS stops listing events while cameras keep working, the panel says that
-  motion alerts are not coming, and the bar tooltip adds "no motion alerts", until
-  events work again (#26).
-- Closing the connect form drops its unsaved edits: opening it again shows the
-  saved settings and checks the saved address right away (#27).
-- A recording whose download ends early is not played: the panel shows the error
-  and nothing partial is left on disk (#28).
-
-### Changed
-- Daemon protocol 5 (an `events` message for the alerts' health).
-
 ## [0.4.3] - 2026-12-06
 
 ### Fixed
