@@ -79,5 +79,6 @@
   "events.loading": "načítava sa…",
   "events.loadingPercent": "načítava sa %1 %",
   "events.unavailable": "Upozornenia na pohyb neprichádzajú: %1",
-  "tooltip.noAlerts": "bez upozornení na pohyb"
+  "tooltip.noAlerts": "bez upozornení na pohyb",
+  "setup.loading": "Načítavajú sa uložené nastavenia…"
 }

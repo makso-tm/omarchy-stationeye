@@ -89,6 +89,9 @@ Item {
   // The form asked for the saved settings and has not had them yet.
   property bool setupLoadPending: false
   property bool setupFirstLoad: false   // no load answer yet since the form opened
+  // The form waits for the saved settings before taking input, so nothing typed is
+  // replaced when they arrive. Without a running daemon there is nothing to wait for.
+  readonly property bool setupLoading: setupFirstLoad && daemon.running
   property var setupProbe: null
   property var setupSaved: null
 
