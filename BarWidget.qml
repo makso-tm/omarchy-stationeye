@@ -3,6 +3,7 @@ import QtQuick.Controls
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Alerts.js" as Alerts
 
 // The bar half of the plugin: the camera icon, and the panel it opens with a grid of
 // camera stills, the connection state, and the connect form. All state lives in
@@ -97,16 +98,22 @@ Panel {
     return parts.join(" · ")
   }
 
-  readonly property string tooltip: {
-    if (!online) return strings.t("tooltip.status").arg(statusTitle)
-    if (alerting) return strings.t("tooltip.status").arg(alertText)
-    var text = strings.tn("tooltip.online", cameras.length).arg(Commons.I18n.formatNumber(onlineCount)).arg(Commons.I18n.formatNumber(cameras.length))
-    if (unseen > 0) text += " · " + strings.tn("tooltip.unseen", unseen).arg(Commons.I18n.formatNumber(unseen))
-    if (silenced) text += " · " + strings.t("tooltip.silenced")
-    if (homeOn) text += " · " + strings.t("tooltip.home")
-    if (root.service && root.service.eventError !== "") text += " · " + strings.t("tooltip.noAlerts")
-    return text
-  }
+  readonly property string tooltip: Alerts.tooltip({
+    online: online,
+    alerting: alerting,
+    unseen: unseen,
+    silenced: silenced,
+    homeOn: homeOn,
+    eventError: service ? service.eventError : ""
+  }, function(key) {
+    switch (key) {
+    case "status": return strings.t("tooltip.status").arg(statusTitle)
+    case "alert": return strings.t("tooltip.status").arg(alertText)
+    case "online": return strings.tn("tooltip.online", cameras.length).arg(Commons.I18n.formatNumber(onlineCount)).arg(Commons.I18n.formatNumber(cameras.length))
+    case "unseen": return strings.tn("tooltip.unseen", unseen).arg(Commons.I18n.formatNumber(unseen))
+    default: return strings.t("tooltip." + key)
+    }
+  })
 
   function runAction() {
     if (!service || actionLabel === "") return
@@ -581,6 +588,18 @@ Panel {
             wrapMode: Text.WordWrap
           }
 
+          // Outside the events section: it shows even when no event has been read yet.
+          Text {
+            visible: !root.setupOpen && root.online && root.service !== null && root.service.eventError !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.service ? strings.t("events.unavailable").arg(root.service.eventError) : ""
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+          }
+
           // ---------- Recent events ----------
           PanelSeparator {
             visible: root.sections.indexOf("events") >= 0
@@ -596,17 +615,6 @@ Panel {
               text: strings.t("events")
               foreground: root.foreground
               fontFamily: root.fontFamily
-            }
-
-            Text {
-              visible: root.online && root.service !== null && root.service.eventError !== ""
-              width: parent.width
-              textFormat: Text.PlainText
-              text: root.service ? strings.t("events.unavailable").arg(root.service.eventError) : ""
-              color: root.urgent
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              wrapMode: Text.WordWrap
             }
 
             Repeater {
