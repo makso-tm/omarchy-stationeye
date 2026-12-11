@@ -303,6 +303,12 @@ After editing Python, run `omarchy-shell io.github.makso-tm.stationeye restart`.
 `BarWidget.qml` reloads on its own; after editing `Service.qml`, run
 `omarchy restart shell`.
 
+Releases are weekly. Pull requests do not change the version or `CHANGELOG.md`:
+a change users notice adds a fragment in `changelog.d/` (see its README), and one
+release pull request a week bumps the version, collects the fragments into
+`CHANGELOG.md` and brings the changes to `main`. Urgent fixes go out at once as a
+hotfix.
+
 ## Roadmap
 
 1. Release on the Omarchy plugin marketplace.
