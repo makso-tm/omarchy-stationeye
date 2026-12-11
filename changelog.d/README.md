@@ -8,7 +8,7 @@ changelog.d/<issue>-<short-description>.md
 ```
 
 with one or more [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) sections and
-bullets that end with the issue number from the file name (other issues may follow it,
+bullets that end with the issue number from the file name (other issues may be listed with it,
 as `(#27, #28)`):
 
 ```markdown
