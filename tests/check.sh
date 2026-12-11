@@ -81,25 +81,8 @@ PY
 done
 
 step "changelog fragments"
-for f in changelog.d/*; do
-  name=${f#changelog.d/}
-  [ "$name" = README.md ] && continue
-  [[ "$name" =~ ^[0-9]+-[a-z0-9-]+\.md$ ]] || { fail "$f: name must be <issue>-<short-description>.md"; continue; }
-  # Entries sit under a Keep a Changelog heading and end with their issue: "(#12)." or "(#12, #13)".
-  problems=$(awk '
-    function done_entry() { if (open && !ref) print "line " start ": the entry does not end with its issue, as (#12)"; open = 0 }
-    /^### (Added|Changed|Fixed|Removed|Security|Breaking)$/ { done_entry(); section = 1; next }
-    /^- ./ { done_entry(); if (!section) print "line " NR ": entry before the first ### heading"
-             open = 1; start = NR; entries++; ref = ($0 ~ /\(#[0-9]+(, #[0-9]+)*\)\.?$/); next }
-    /^  ./ { if (!open) print "line " NR ": indented line outside an entry"
-             ref = ($0 ~ /\(#[0-9]+(, #[0-9]+)*\)\.?$/); next }
-    /^$/   { next }
-    { print "line " NR ": only ### headings (Added, Changed, Fixed, Removed, Security, Breaking) and - entries" }
-    END { done_entry(); if (!section) print "no ### heading"; if (!entries) print "no entry" }
-  ' "$f")
-  [ -z "$problems" ] || fail "$f: ${problems//$'\n'/; }"
-done
-echo "ok"
+# Entries sit under a Keep a Changelog heading and end with the issue of their file.
+python3 tests/check_changelog.py && echo "ok" || fail "changelog fragments"
 
 step "manifest version matches the package and the CHANGELOG"
 version=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
