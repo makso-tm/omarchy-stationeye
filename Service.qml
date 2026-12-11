@@ -90,8 +90,9 @@ Item {
   property bool setupLoadPending: false
   property bool setupFirstLoad: false   // no load answer yet since the form opened
   // The form waits for the saved settings before taking input, so nothing typed is
-  // replaced when they arrive. Without a running daemon there is nothing to wait for.
-  readonly property bool setupLoading: setupFirstLoad && daemon.running
+  // replaced when they arrive, also while the daemon restarts: a new daemon's hello asks
+  // for them again, and without a daemon the form could not find or save anything anyway.
+  readonly property bool setupLoading: SetupLoad.waitsForSettings(setupFirstLoad)
   property var setupProbe: null
   property var setupSaved: null
 

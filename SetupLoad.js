@@ -24,3 +24,11 @@ function sameLoad(current, next) {
   }
   return true
 }
+
+// Whether the form keeps its fields disabled: until the first load answer of this opening,
+// whether or not a daemon is running. A daemon that exits before answering is restarted and
+// asked again (needsReload), and that answer replaces the form (replacesForm), so input
+// accepted in between would be lost (#27).
+function waitsForSettings(firstOfOpening) {
+  return firstOfOpening === true
+}
