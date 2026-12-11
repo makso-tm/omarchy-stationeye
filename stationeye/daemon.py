@@ -171,6 +171,8 @@ class Daemon:
         # (seeded, without alerts), even for events seen before the reconnect.
         self.known.clear()
         self.seeded = False
+        self.event_error = ""
+        self.event_backoff = EVENT_POLL
         self.poll_events()
 
     def disconnect(self) -> None:
@@ -232,12 +234,15 @@ class Daemon:
             if message != self.event_error:
                 self.event_error = message
                 self.log(f"events: {message}; retrying in {self.event_backoff:g}s")
+                # Tell the panel: it looks healthy otherwise, while no alert can come.
+                self.out("events", ok=False, message=message)
             self.next_events = time.monotonic() + self.event_backoff
             self.event_backoff = min(self.event_backoff * 2, EVENT_BACKOFF_MAX)
             return
         if self.event_error:
             self.log("events: working again")
             self.event_error = ""
+            self.out("events", ok=True)
         self.event_backoff = EVENT_POLL
         self.next_events = time.monotonic() + EVENT_POLL
         now = int(time.time() * 1000)

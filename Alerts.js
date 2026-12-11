@@ -24,3 +24,22 @@ function firstCamera(map) {
   for (var id in map) return id
   return ""
 }
+
+// The bar icon's tooltip, as parts joined by " · ". label(key) gives the translated
+// text for a part: "status" (not online), "alert" (motion right now), "online",
+// "unseen", "silenced", "home", "noAlerts". An event outage is reported in every
+// online state, also during an alert, whose end it may never hear about (#26).
+function tooltip(state, label) {
+  if (!state.online) return label("status")
+  var parts = []
+  if (state.alerting) {
+    parts.push(label("alert"))
+  } else {
+    parts.push(label("online"))
+    if (state.unseen > 0) parts.push(label("unseen"))
+    if (state.silenced) parts.push(label("silenced"))
+    if (state.homeOn) parts.push(label("home"))
+  }
+  if (state.eventError) parts.push(label("noAlerts"))
+  return parts.join(" · ")
+}

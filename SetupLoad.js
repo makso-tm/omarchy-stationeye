@@ -8,6 +8,13 @@ function needsReload(setupOpen, loadPending) {
   return setupOpen === true && loadPending === true
 }
 
+// Whether a load answer replaces the form's fields. The first answer after the form opens
+// always does, so edits discarded by closing it never come back and the saved address is
+// probed again (#27). A repeated answer while it stays open keeps what was typed.
+function replacesForm(firstOfOpening, current, next) {
+  return firstOfOpening === true || !sameLoad(current, next)
+}
+
 // The same settings as already shown: keep the form, and anything typed into it, as it is.
 function sameLoad(current, next) {
   if (!current || !next) return false
@@ -16,4 +23,12 @@ function sameLoad(current, next) {
     if (JSON.stringify(current[keys[i]]) !== JSON.stringify(next[keys[i]])) return false
   }
   return true
+}
+
+// Whether the form keeps its fields disabled: until the first load answer of this opening,
+// whether or not a daemon is running. A daemon that exits before answering is restarted and
+// asked again (needsReload), and that answer replaces the form (replacesForm), so input
+// accepted in between would be lost (#27).
+function waitsForSettings(firstOfOpening) {
+  return firstOfOpening === true
 }

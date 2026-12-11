@@ -25,4 +25,56 @@ assert.strictEqual(SetupLoad.sameLoad(saved, Object.assign({}, saved, { user: "o
 assert.strictEqual(SetupLoad.sameLoad(saved, Object.assign({}, saved, { fallbacks: [] })), false)
 assert.strictEqual(SetupLoad.sameLoad(null, saved), false)
 
+// #27: the first answer after opening the form replaces it even when the settings are
+// unchanged, so discarded edits are gone; later answers while open keep the edits.
+assert.strictEqual(SetupLoad.replacesForm(true, saved, Object.assign({}, saved)), true)
+assert.strictEqual(SetupLoad.replacesForm(false, saved, Object.assign({}, saved)), false)
+assert.strictEqual(SetupLoad.replacesForm(false, saved, Object.assign({}, saved, { host: "x" })), true)
+assert.strictEqual(SetupLoad.replacesForm(false, null, saved), true)
+
+// #27: the form, as Service.qml drives it, takes input only once no answer can replace it.
+function formModel() {
+  const m = { open: false, pending: false, first: false, running: true, loaded: null }
+  m.waits = () => SetupLoad.waitsForSettings(m.first)
+  m.openForm = () => { if (!m.open) m.first = true; m.open = true; m.pending = true }
+  m.hello = () => SetupLoad.needsReload(m.open, m.pending)   // a new daemon asks again
+  m.answer = (msg) => {
+    m.pending = false
+    const replaced = SetupLoad.replacesForm(m.first, m.loaded, msg)
+    if (replaced) m.loaded = msg
+    m.first = false
+    return replaced
+  }
+  return m
+}
+{
+  // The daemon exits before its first answer: the form keeps waiting through the restart,
+  // so nothing can be typed that the answer after the restart would replace.
+  const m = formModel()
+  m.openForm()
+  assert.strictEqual(m.waits(), true)
+  m.running = false
+  assert.strictEqual(m.waits(), true)
+  m.running = true
+  assert.strictEqual(m.hello(), true)
+  assert.strictEqual(m.waits(), true)
+  assert.strictEqual(m.answer(Object.assign({}, saved)), true)
+  assert.strictEqual(m.waits(), false)
+  // Input is accepted from here on; the same settings again (another restart) keep it.
+  assert.strictEqual(m.hello(), false)
+  assert.strictEqual(m.answer(Object.assign({}, saved)), false)
+  assert.strictEqual(m.waits(), false)
+}
+{
+  // Opened while no daemon runs (restart backoff): it waits too, until the new daemon answers.
+  const m = formModel()
+  m.running = false
+  m.openForm()
+  assert.strictEqual(m.waits(), true)
+  m.running = true
+  assert.strictEqual(m.hello(), true)
+  m.answer(Object.assign({}, saved))
+  assert.strictEqual(m.waits(), false)
+}
+
 console.log("connect-form.test.js: ok")

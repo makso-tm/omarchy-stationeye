@@ -30,14 +30,17 @@ esac
 python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$STUB_LOG/notify"
 echo 1
 """,
+    # The record is written in one go, before the PID that makes the "window" appear, so
+    # the daemon reports a player open only once its record is complete.
     "mpv": """#!/usr/bin/env bash
-echo $$ >> "$STUB_LOG/pids"
 last="${@: -1}"
 size=""
 [ -f "$last" ] && size=$(stat -c %s "$last")
 input=""
 [[ " $* " == *" --playlist=- "* ]] && input=$(cat)
-python3 -c 'import json,sys; print(json.dumps({"argv": sys.argv[3:], "size": sys.argv[1], "stdin": sys.argv[2]}))' "$size" "$input" "$@" >> "$STUB_LOG/mpv"
+record=$(python3 -c 'import json,sys; print(json.dumps({"argv": sys.argv[3:], "size": sys.argv[1], "stdin": sys.argv[2]}))' "$size" "$input" "$@")
+printf '%s\\n' "$record" >> "$STUB_LOG/mpv"
+echo $$ >> "$STUB_LOG/pids"
 """,
     "hyprctl": """#!/usr/bin/env bash
 if [ "$1" = clients ]; then
@@ -47,6 +50,48 @@ else
 fi
 """,
 }
+
+
+def wait_for_records(path, count=1, timeout=5.0):
+    """A stub's JSON records once `count` of them are complete: a player started just before
+    may still be writing its record. Raises AssertionError if they do not appear in time."""
+    deadline = time.monotonic() + timeout
+    while True:
+        text = path.read_text() if path.exists() else ""
+        lines = [line for line in text.split("\n")[:-1] if line]   # complete lines only
+        if len(lines) >= count:
+            return [json.loads(line) for line in lines]
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {count} record(s) in {path.name}, have {len(lines)}")
+        time.sleep(0.05)
+
+
+class WaitForRecords(unittest.TestCase):
+    """The helper the player tests use instead of reading the stub's log right away."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = Path(self.tmp.name) / "mpv"
+
+    def test_waits_for_a_delayed_record(self):
+        def write():
+            time.sleep(0.3)
+            with self.log.open("a") as f:
+                f.write('{"size": "4"')          # half a record first
+                f.flush()
+                time.sleep(0.2)
+                f.write('}\n')
+        writer = threading.Thread(target=write)
+        writer.start()
+        self.addCleanup(writer.join)
+        self.assertEqual(wait_for_records(self.log, timeout=5), [{"size": "4"}])
+
+    def test_missing_record_fails_in_time(self):
+        started = time.monotonic()
+        with self.assertRaises(AssertionError):
+            wait_for_records(self.log, timeout=0.3)
+        self.assertLess(time.monotonic() - started, 2)
 
 
 @unittest.skipUnless(mock_nas.have_openssl(), "needs openssl for the test certificate")
@@ -137,6 +182,9 @@ class Daemon(unittest.TestCase):
         path = self.logs / name
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def player_runs(self, count=1, timeout=5.0):
+        return wait_for_records(self.logs / "mpv", count, timeout)
+
     # ---------------------------------------------------------------- tests
 
     def test_connects_and_lists_cameras(self):
@@ -206,7 +254,7 @@ class Daemon(unittest.TestCase):
         self.online()
         self.send(cmd="live", camera="7")
         self.assertTrue(self.expect(lambda m: m["t"] == "live", what="live")["ok"])
-        [run] = self.log_lines("mpv")
+        [run] = self.player_runs()
         self.assertEqual(run["stdin"], "rtsp://stream:key@127.0.0.1:554/7")
         self.assertFalse(any("rtsp://" in a for a in run["argv"]))
 
@@ -218,7 +266,7 @@ class Daemon(unittest.TestCase):
         self.expect(lambda m: m["t"] == "event" and m["id"] == "300", what="seeded event")
         self.send(cmd="play", event="300")
         self.expect(lambda m: m["t"] == "play" and m["phase"] == "open", what="recording open")
-        [run] = self.log_lines("mpv")
+        [run] = self.player_runs()
         self.assertEqual(int(run["size"]), len(mock_nas.MP4))
         path = Path(run["argv"][-1])
         self.assertEqual(path.parent, self.runtime / "stationeye" / "recordings")
@@ -227,6 +275,34 @@ class Daemon(unittest.TestCase):
         while path.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(path.exists(), "the recording is deleted once mpv exits")
+
+    def test_cut_short_recording_is_not_played(self):
+        """#28: a download that ends before its Content-Length is an error, not a recording."""
+        now = int(time.time())
+        self.nas.state.add_event(310, 7, now - 60, recording=False, stop=now - 30)
+        self.nas.state.recordings["310"] = mock_nas.MP4
+        self.nas.state.cut_short.add("310")
+        self.online()
+        self.expect(lambda m: m["t"] == "event" and m["id"] == "310", what="seeded event")
+        self.send(cmd="play", event="310")
+        msg = self.expect(lambda m: m["t"] == "play" and m["phase"] in ("error", "open"), what="play result")
+        self.assertEqual(msg["phase"], "error")
+        self.assertIn("ended after", msg["message"])
+        self.assertEqual(self.log_lines("mpv"), [])
+        folder = self.runtime / "stationeye" / "recordings"
+        self.assertEqual(list(folder.iterdir()) if folder.exists() else [], [])
+
+    def test_recording_without_a_length_plays(self):
+        now = int(time.time())
+        self.nas.state.add_event(320, 7, now - 60, recording=False, stop=now - 30)
+        self.nas.state.recordings["320"] = mock_nas.MP4
+        self.nas.state.unsized.add("320")
+        self.online()
+        self.expect(lambda m: m["t"] == "event" and m["id"] == "320", what="seeded event")
+        self.send(cmd="play", event="320")
+        self.expect(lambda m: m["t"] == "play" and m["phase"] == "open", what="recording open")
+        [run] = self.player_runs()
+        self.assertEqual(int(run["size"]), len(mock_nas.MP4))
 
     def test_missing_recording_and_ongoing_event(self):
         now = int(time.time())
@@ -242,9 +318,12 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.expect(lambda m: m["t"] == "live", what="live")["camera"], "8")
 
     def test_event_errors_leave_cameras_working(self):
-        """#7: a failing event list pauses alerts only."""
+        """#7: a failing event list pauses alerts only; #26: and the panel is told."""
         self.online()
         self.nas.state.failing[("SYNO.SurveillanceStation.Event", "List")] = 401
+        down = self.expect(lambda m: m["t"] == "events", what="alerts unavailable")
+        self.assertFalse(down["ok"])
+        self.assertTrue(down["message"])
         time.sleep(7)                                      # a few failed checks
         self.assert_still_online()
         self.send(cmd="live", camera="7")
@@ -253,6 +332,7 @@ class Daemon(unittest.TestCase):
         self.expect(lambda m: m["t"] == "snapshot" and m["camera"] == "8", what="snapshot")
         del self.nas.state.failing[("SYNO.SurveillanceStation.Event", "List")]
         self.nas.state.add_event(600, 7, int(time.time()))
+        self.assertTrue(self.expect(lambda m: m["t"] == "events", timeout=15, what="alerts back")["ok"])
         self.expect(lambda m: m["t"] == "event" and m["id"] == "600", timeout=15, what="event after recovery")
 
     def wait_for(self, check, timeout=10.0, what=""):

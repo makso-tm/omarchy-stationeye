@@ -68,6 +68,8 @@ class State:
         self.home = False
         self.home_allowed = True
         self.recordings: dict[str, bytes] = {}
+        self.cut_short: set[str] = set()            # recordings sent with only half their body
+        self.unsized: set[str] = set()              # recordings sent without a Content-Length
         self.snapshots: dict[str, bytes] = {}       # camera id -> JPEG; JPEG otherwise
         self.errors: dict[tuple[str, str], int] = {}   # (api, method) -> error code, once
         self.failing: dict[tuple[str, str], int] = {}  # (api, method) -> error code, until cleared
@@ -98,12 +100,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, body: bytes, ctype: str = "application/json") -> None:
+    def answer(self, body: bytes, ctype: str = "application/json", sent: int | None = None,
+               sized: bool = True) -> None:
+        """Answers with `body`; `sent` bytes of it (all by default), then the connection ends."""
         self.send_response(200)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        if sized:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(body[:len(body) if sent is None else sent])
 
     def ok(self, data=None) -> None:
         self.answer(json.dumps({"success": True, "data": data} if data is not None else {"success": True}).encode())
@@ -193,7 +198,10 @@ class Handler(BaseHTTPRequestHandler):
         data = self.server.state.recordings.get(form.get("id", ""))
         if data is None:
             return self.fail(117)
-        return self.answer(data, "video/mpeg4")
+        rid = form.get("id", "")
+        state = self.server.state
+        return self.answer(data, "video/mpeg4", sent=len(data) // 2 if rid in state.cut_short else None,
+                           sized=rid not in state.unsized)
 
 
 class MockNas(ThreadingHTTPServer):
