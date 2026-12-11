@@ -82,7 +82,7 @@ done
 
 step "changelog fragments"
 # Entries sit under a Keep a Changelog heading and end with the issue of their file.
-python3 tests/check_changelog.py && echo "ok" || fail "changelog fragments"
+if python3 tests/check_changelog.py; then echo "ok"; else fail "changelog fragments"; fi
 
 step "manifest version matches the package and the CHANGELOG"
 version=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
