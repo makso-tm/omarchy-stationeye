@@ -80,6 +80,10 @@ sys.exit(1 if bad else 0)
 PY
 done
 
+step "changelog fragments"
+# Entries sit under a Keep a Changelog heading and end with the issue of their file.
+if python3 tests/check_changelog.py; then echo "ok"; else fail "changelog fragments"; fi
+
 step "manifest version matches the package and the CHANGELOG"
 version=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
 package=$(python3 -c 'import stationeye; print(stationeye.VERSION)')
