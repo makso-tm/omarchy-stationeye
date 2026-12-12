@@ -15,7 +15,7 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: "io.github.makso-tm.stationeye"
-  readonly property int protocol: 4
+  readonly property int protocol: 5
   readonly property string home: Quickshell.env("HOME")
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
   readonly property string program: pluginDir + "/bin/stationeye"
@@ -46,6 +46,7 @@ Item {
   property bool homeOn: false
   property bool homeBusy: false
   property string homeError: ""
+  property string eventError: ""    // why motion alerts are not coming, while online
   readonly property bool homeSilences: settings.homeModeSilences !== false
   readonly property bool homeQuiet: homeAvailable && homeOn && homeSilences
   readonly property bool eventLog: settings.eventLog === true
@@ -87,6 +88,11 @@ Item {
   property var setupLoaded: null
   // The form asked for the saved settings and has not had them yet.
   property bool setupLoadPending: false
+  property bool setupFirstLoad: false   // no load answer yet since the form opened
+  // The form waits for the saved settings before taking input, so nothing typed is
+  // replaced when they arrive, also while the daemon restarts: a new daemon's hello asks
+  // for them again, and without a daemon the form could not find or save anything anyway.
+  readonly property bool setupLoading: SetupLoad.waitsForSettings(setupFirstLoad)
   property var setupProbe: null
   property var setupSaved: null
 
@@ -266,6 +272,7 @@ Item {
   function openSetup() {
     setupProbe = null
     setupSaved = null
+    if (!setupOpen) setupFirstLoad = true   // asked again while open: keep the edits
     setupOpen = true
     setupLoadPending = true
     setupStep("load", {})
@@ -300,7 +307,9 @@ Item {
     if (setupBusy === msg.op) setupBusy = ""
     if (msg.op === "load") {
       setupLoadPending = false
-      if (!SetupLoad.sameLoad(setupLoaded, msg)) setupLoaded = msg
+      // A new object, so the form resets and probes the saved address.
+      if (SetupLoad.replacesForm(setupFirstLoad, setupLoaded, msg)) setupLoaded = msg
+      setupFirstLoad = false
     }
     else if (msg.op === "probe") setupProbe = msg
     else if (msg.op === "save") {
@@ -348,6 +357,7 @@ Item {
       if (msg.state === "connecting") {
         active = ({})
         history = []
+        eventError = ""
       }
       setState(String(msg.state), msg.message ? String(msg.message) : "")
       if (msg.state === "online") _backoff = 2000
@@ -374,6 +384,9 @@ Item {
       homeOn = msg.on === true
       homeBusy = false
       homeError = typeof msg.message === "string" ? msg.message.slice(0, 300) : ""
+      break
+    case "events":
+      eventError = msg.ok === true ? "" : String(msg.message || "unknown error").slice(0, 300)
       break
     case "live":
       liveError = msg.ok ? "" : String(msg.message || "")

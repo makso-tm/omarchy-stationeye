@@ -144,6 +144,9 @@ def download(host: Host, pin: str, path: str, body: bytes, dest, limit: int,
             dest.write(chunk)
             if progress:
                 progress(done, total)
+        if total and done != total:
+            # The connection closed early: never hand a partial recording to the player.
+            raise NetError(f"the transfer ended after {done} of {total} bytes")
         return ctype
     except (OSError, http.client.HTTPException) as err:
         if isinstance(err, NetError):

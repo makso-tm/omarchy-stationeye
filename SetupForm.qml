@@ -20,6 +20,7 @@ Column {
   readonly property var probe: service ? service.setupProbe : null
   readonly property var saved: service ? service.setupSaved : null
   readonly property string busy: service ? service.setupBusy : ""
+  readonly property bool loading: service ? service.setupLoading : false
 
   // The probe answers for the address as it was typed; editing it starts over.
   readonly property bool found: probe !== null && probe.ok === true && probe.host === hostField.text.trim()
@@ -107,6 +108,8 @@ Column {
 
   component Field: TextField {
     width: parent ? parent.width : 0
+    enabled: !form.loading
+    opacity: enabled ? 1 : 0.5
     foreground: form.foreground
     font.family: form.fontFamily
     font.pixelSize: Style.font.bodySmall
@@ -157,12 +160,19 @@ Column {
     Button {
       id: findButton
       text: form.busy === "probe" ? form.t("setup.finding") : form.t("setup.find")
+      enabled: !form.loading
+      opacity: enabled ? 1 : 0.5
       bordered: true
       foreground: form.foreground
       fontFamily: form.fontFamily
       fontSize: Style.font.bodySmall
       onClicked: form.findNas()
     }
+  }
+
+  Hint {
+    visible: form.loading
+    text: form.t("setup.loading")
   }
 
   Problem {
