@@ -1,0 +1,23 @@
+.pragma library
+// Whether the panel can talk to the running daemon. Plain functions so
+// tests/protocol.test.js can run them in node.
+//
+// A daemon whose hello names another protocol is incompatible until a hello with the
+// panel's protocol arrives, which only a new daemon process sends (#33). Until then the
+// panel keeps asking for a restart and does not talk to it at all: it sends no commands
+// or settings, and reads only hello (a new process) and log lines.
+
+// The mismatch after a hello: set by another protocol, cleared by the panel's own.
+function mismatchAfterHello(expected, msg) {
+  return !msg || msg.protocol !== expected
+}
+
+// Whether the panel acts on a daemon message of this type.
+function accepts(mismatch, type) {
+  return mismatch !== true || type === "hello" || type === "log"
+}
+
+// Whether the panel sends commands and settings to the daemon.
+function canSend(running, mismatch) {
+  return running === true && mismatch !== true
+}

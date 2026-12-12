@@ -4,6 +4,7 @@ import Quickshell.Io
 import qs.Commons
 import "Alerts.js" as Alerts
 import "SetupLoad.js" as SetupLoad
+import "Protocol.js" as Protocol
 
 // The long-lived half of the plugin. Runs `stationeye watch` (Python, straight from this
 // folder), mirrors its JSON-lines stream into bindable state, and passes the panel's
@@ -104,6 +105,8 @@ Item {
     return n
   }
 
+  // The running daemon's hello named another protocol; cleared by a compatible hello.
+  property bool _protocolMismatch: false
   property bool _restartPending: false
   property bool _stopping: false
   property int _backoff: 2000
@@ -143,7 +146,7 @@ Item {
   // ------------------------------------------------------------ commands
 
   function send(obj) {
-    if (daemon.running) daemon.write(JSON.stringify(obj) + "\n")
+    if (Protocol.canSend(daemon.running, _protocolMismatch)) daemon.write(JSON.stringify(obj) + "\n")
   }
 
   function isMuted(id) {
@@ -286,7 +289,7 @@ Item {
   }
 
   function setupStep(op, fields) {
-    if (!daemon.running) return
+    if (!Protocol.canSend(daemon.running, _protocolMismatch)) return
     var command = { cmd: "setup." + op }
     for (var k in fields) command[k] = fields[k]
     setupBusy = op
@@ -339,9 +342,11 @@ Item {
     var msg
     try { msg = JSON.parse(line) } catch (e) { return }
     if (!msg || typeof msg !== "object") return
+    if (!Protocol.accepts(_protocolMismatch, msg.t)) return
     switch (msg.t) {
     case "hello":
-      if (msg.protocol !== protocol) {
+      _protocolMismatch = Protocol.mismatchAfterHello(protocol, msg)
+      if (_protocolMismatch) {
         setState("outdated", "")
         return
       }
