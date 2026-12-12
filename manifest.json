@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.makso-tm.stationeye",
   "name": "Stationeye",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "author": "makso-tm",
   "license": "MIT",
   "description": "Synology Surveillance Station in the bar: motion alerts with a still, a grid of camera snapshots and one-click live feeds.",
