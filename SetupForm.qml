@@ -51,6 +51,7 @@ Column {
     else closeRequested()
   }
 
+  // Restores the fields only: the service checks the saved address once per load (#39).
   function reset() {
     var l = loaded
     hostField.text = l ? String(l.host || "") : ""
@@ -60,7 +61,6 @@ Column {
     fallbackField.text = l && l.fallbacks ? l.fallbacks.join(", ") : ""
     otpOn = false
     trusted = false
-    if (hostField.text !== "") findNas()
     Qt.callLater(function() { initialFocusItem.forceActiveFocus() })
   }
 

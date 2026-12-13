@@ -308,10 +308,15 @@ Item {
   function handleSetup(msg) {
     if (setupBusy === msg.op) setupBusy = ""
     if (msg.op === "load") {
+      // A late answer after the form was closed changes nothing (#39).
+      var outcome = SetupLoad.loadOutcome(setupOpen, setupFirstLoad, setupLoaded, msg)
+      if (!setupOpen) return
       setupLoadPending = false
-      // A new object, so the form resets and probes the saved address.
-      if (SetupLoad.replacesForm(setupFirstLoad, setupLoaded, msg)) setupLoaded = msg
       setupFirstLoad = false
+      // A new object, so every form restores its fields; the saved address is checked once
+      // here rather than by each form bound to the service (#39).
+      if (outcome.apply) setupLoaded = msg
+      if (outcome.probeHost !== "") probeHost(outcome.probeHost)
     }
     else if (msg.op === "probe") setupProbe = msg
     else if (msg.op === "save") {
