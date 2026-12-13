@@ -32,6 +32,16 @@ function sameLoad(current, next) {
   return true
 }
 
+// What a load answer does (#39): nothing once the form is closed (cancelled before the
+// answer came); otherwise it replaces the fields when replacesForm says so, and the service,
+// not each form bound to it, then checks the saved address once.
+function loadOutcome(setupOpen, firstOfOpening, current, next) {
+  if (setupOpen !== true) return { apply: false, probeHost: "" }
+  var apply = replacesForm(firstOfOpening, current, next)
+  var host = apply && next && next.host ? String(next.host).trim() : ""
+  return { apply: apply, probeHost: host }
+}
+
 // Whether the form keeps its fields disabled: until the first load answer of this opening,
 // whether or not a daemon is running. A daemon that exits before answering is restarted and
 // asked again (needsReload), and that answer replaces the form (replacesForm), so input
