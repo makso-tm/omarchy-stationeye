@@ -273,6 +273,8 @@ Item {
   }
 
   function openSetup() {
+    // The restart prompt comes first: an incompatible daemon cannot load the form.
+    if (!Protocol.opensSetup(_protocolMismatch)) return
     setupProbe = null
     setupSaved = null
     if (!setupOpen) setupFirstLoad = true   // asked again while open: keep the edits
@@ -347,6 +349,8 @@ Item {
     case "hello":
       _protocolMismatch = Protocol.mismatchAfterHello(protocol, msg)
       if (_protocolMismatch) {
+        closeSetup()   // the form would hide the restart prompt
+        setupBusy = ""
         setState("outdated", "")
         return
       }

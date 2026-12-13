@@ -21,3 +21,9 @@ function accepts(mismatch, type) {
 function canSend(running, mismatch) {
   return running === true && mismatch !== true
 }
+
+// Whether the setup form opens. It talks to the daemon and hides the restart action
+// in the panel, so an incompatible daemon keeps the restart prompt instead.
+function opensSetup(mismatch) {
+  return mismatch !== true
+}

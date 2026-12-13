@@ -14,16 +14,22 @@ const PANEL = 5
 
 // The panel's handling of hello and status, as in Service.qml handleLine.
 function panel() {
-  const state = { mismatch: false, status: "starting", sent: [] }
+  const state = { mismatch: false, status: "starting", sent: [], setupOpen: false }
   state.line = (msg) => {
     if (!Protocol.accepts(state.mismatch, msg.t)) return
     if (msg.t === "hello") {
       state.mismatch = Protocol.mismatchAfterHello(PANEL, msg)
-      if (state.mismatch) { state.status = "outdated"; return }
+      if (state.mismatch) { state.setupOpen = false; state.status = "outdated"; return }
       state.send({ cmd: "alerts" })
     } else if (msg.t === "status") {
       state.status = msg.state
     }
+  }
+  // openSetup: the form only opens for a compatible daemon.
+  state.openSetup = () => {
+    if (!Protocol.opensSetup(state.mismatch)) return
+    state.setupOpen = true
+    state.send({ cmd: "setup.load" })
   }
   state.send = (cmd) => { if (Protocol.canSend(true, state.mismatch)) state.sent.push(cmd.cmd) }
   return state
@@ -70,5 +76,27 @@ assert.strictEqual(Protocol.accepts(true, "log"), true)
 assert.strictEqual(Protocol.canSend(true, false), true)
 assert.strictEqual(Protocol.canSend(false, false), false)
 assert.strictEqual(Protocol.canSend(true, true), false)
+
+// Opening the setup form after a mismatch keeps the restart prompt.
+p = panel()
+p.line({ t: "hello", protocol: 4 })
+p.openSetup()
+assert.strictEqual(p.setupOpen, false)
+assert.strictEqual(p.status, "outdated")
+assert.deepStrictEqual(p.sent, [])
+// A form already open when the mismatch shows up closes, so the restart action shows.
+p = panel()
+p.line({ t: "hello", protocol: PANEL })
+p.openSetup()
+assert.strictEqual(p.setupOpen, true)
+p.line({ t: "hello", protocol: 4 })
+assert.strictEqual(p.setupOpen, false)
+assert.strictEqual(p.status, "outdated")
+// A compatible daemon opens the form again.
+p.line({ t: "hello", protocol: PANEL })
+p.openSetup()
+assert.strictEqual(p.setupOpen, true)
+assert.strictEqual(Protocol.opensSetup(false), true)
+assert.strictEqual(Protocol.opensSetup(true), false)
 
 console.log("protocol: ok")
