@@ -37,6 +37,31 @@ class FragmentTest(unittest.TestCase):
         self.assertTrue(check("### Misc\n- x (#28)\n"))
         self.assertEqual(check(""), ["no ### heading", "no entry"])
 
+    def test_nested_bullet_cannot_supply_the_reference(self):
+        problems = check("### Fixed\n- No reference\n  - Nested item (#28).\n")
+        self.assertIn("line 2: the entry does not end with its issue, as (#28)", problems)
+        self.assertIn("line 3: nested bullet; write it as its own - entry", problems)
+        for marker in ("-", "*", "+", "1.", "2)"):
+            with self.subTest(marker=marker):
+                self.assertIn("line 3: nested bullet; write it as its own - entry",
+                              check(f"### Fixed\n- Top (#28).\n    {marker} nested (#28).\n"))
+        # Wrapped text that merely starts with a hyphenated word or number still works.
+        self.assertEqual(check("### Fixed\n- A long entry about\n  -rf flags and\n  2.5 seconds (#28).\n"), [])
+
+    def test_unreadable_fragment_is_reported_and_checking_goes_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = pathlib.Path(tmp, "28-binary.md")
+            binary.write_bytes(b"### Fixed\n- Caf\xe9 (#28).\n")
+            bad = pathlib.Path(tmp, "28-bad.md")
+            bad.write_text("### Fixed\n- Wrong issue (#27).\n")
+            missing = pathlib.Path(tmp, "28-missing.md")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(check_changelog.main([str(binary), str(missing), str(bad)]), 1)
+            self.assertIn("28-binary.md: not valid UTF-8", err.getvalue())
+            self.assertIn("28-missing.md: cannot be read", err.getvalue())
+            self.assertIn("28-bad.md: line 2: the entry does not reference #28", err.getvalue())
+
     def test_main_exits_non_zero_and_names_the_fragment(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = pathlib.Path(tmp, "28-good.md")

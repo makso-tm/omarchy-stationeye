@@ -4,7 +4,9 @@
 Usage: tests/check_changelog.py [FRAGMENT...]   (default: changelog.d/*)
 
 Every entry sits under a Keep a Changelog heading and ends with the issue of its
-file: "(#28)." or "(#27, #28)". Prints one line per problem and exits 1 if any.
+file: "(#28)." or "(#27, #28)". An entry may wrap onto indented lines, but an
+indented bullet is not allowed: it would be a separate item in the release notes.
+Prints one line per problem and exits 1 if any.
 """
 import pathlib
 import re
@@ -12,6 +14,7 @@ import sys
 
 NAME = re.compile(r"^([0-9]+)-[a-z0-9-]+\.md$")
 HEADING = re.compile(r"^### (Added|Changed|Fixed|Removed|Security|Breaking)$")
+NESTED = re.compile(r"^\s+(?:[-*+]|[0-9]+[.)])(?:\s|$)")
 REFS = re.compile(r"\((#[0-9]+(?:, #[0-9]+)*)\)\.?$")
 
 
@@ -48,6 +51,8 @@ def check_text(issue, text):
                 problems.append(f"line {n}: entry before the first ### heading")
             entry = [n, refs(line)]
             entries += 1
+        elif NESTED.match(line):
+            problems.append(f"line {n}: nested bullet; write it as its own - entry")
         elif re.match(r"^  .", line):
             if entry is None:
                 problems.append(f"line {n}: indented line outside an entry")
@@ -72,7 +77,13 @@ def check_file(path):
     m = NAME.match(path.name)
     if not m:
         return ["name must be <issue>-<short-description>.md"]
-    return check_text(int(m.group(1)), path.read_text())
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        return [f"not valid UTF-8 ({e.reason} at byte {e.start})"]
+    except OSError as e:
+        return [f"cannot be read ({e.strerror or e})"]
+    return check_text(int(m.group(1)), text)
 
 
 def main(argv):
