@@ -2,6 +2,13 @@
 // When the connect form asks the daemon for the saved settings again. Plain functions so
 // tests/connect-form.test.js can run them in node.
 
+// Whether opening the form starts over: clears the NAS check and the last save answer and
+// loads the saved settings again. Asked again while it is already open, it only comes
+// forward, so what was found and typed stays (#34).
+function startsOpening(setupOpen) {
+  return setupOpen !== true
+}
+
 // The form is open and its settings never arrived: the daemon was restarting when it
 // opened, or exited before answering. A new daemon's hello asks again.
 function needsReload(setupOpen, loadPending) {

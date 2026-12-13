@@ -16,6 +16,9 @@ as `(#27, #28)`):
 - A recording whose download ends early is not played (#28).
 ```
 
+A long bullet may wrap onto lines indented by two spaces; the issue number then ends its
+last line. Nested bullets are not allowed: write each item as its own `-` bullet.
+
 Sections: `### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Security`, and
 `### Breaking` for an incompatible change (explain what users must do).
 

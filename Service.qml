@@ -283,9 +283,11 @@ Item {
   function openSetup() {
     // The restart prompt comes first: an incompatible daemon cannot load the form.
     if (!Protocol.opensSetup(_protocolMismatch)) return
+    // Asked again while open (#34): only bring it forward, keeping the NAS check and the edits.
+    if (!SetupLoad.startsOpening(setupOpen)) return
     setupProbe = null
     setupSaved = null
-    if (!setupOpen) setupFirstLoad = true   // asked again while open: keep the edits
+    setupFirstLoad = true
     setupOpen = true
     setupLoadPending = true
     setupStep("load", {})
