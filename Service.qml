@@ -145,8 +145,16 @@ Item {
 
   // ------------------------------------------------------------ commands
 
+  // Returns whether the command was written, so IPC can report a dropped one.
   function send(obj) {
-    if (Protocol.canSend(daemon.running, _protocolMismatch)) daemon.write(JSON.stringify(obj) + "\n")
+    if (!Protocol.canSend(daemon.running, _protocolMismatch)) return false
+    daemon.write(JSON.stringify(obj) + "\n")
+    return true
+  }
+
+  // What an IPC command reports after asking the daemon for something.
+  function ipcResult(sent) {
+    return Protocol.commandResult(sent, _protocolMismatch)
   }
 
   function isMuted(id) {
@@ -221,9 +229,9 @@ Item {
   // A finished event plays its recording; one still recording opens the live feed.
   function play(eventId) {
     var id = String(eventId || "")
-    if (!/^\d{1,12}$/.test(id)) return
+    if (!/^\d{1,12}$/.test(id)) return false
     liveError = ""
-    send({ cmd: "play", event: id })
+    return send({ cmd: "play", event: id })
   }
 
   function playCamera(cameraId) {
@@ -240,7 +248,7 @@ Item {
   function openLatest() {
     var id = alertCamera || lastAlertCamera || (history.length > 0 ? history[0].camera : "")
     if (id === "" && cameras.length > 0) id = cameras[0].id
-    openLive(id)
+    return openLive(id)
   }
 
   function pushWatch() {
@@ -258,13 +266,13 @@ Item {
   }
 
   function openLive(id) {
-    if (!id) return
+    if (!id) return false
     liveError = ""
-    send({ cmd: "live", camera: id })
+    return send({ cmd: "live", camera: id })
   }
 
   function reload() {
-    send({ cmd: "reload" })
+    return send({ cmd: "reload" })
   }
 
   function setup() {
@@ -569,16 +577,14 @@ Item {
     function live(camera: string): string {
       var c = root.findCamera(camera)
       if (!c) return "unknown camera: " + camera
-      root.openLive(c.id)
-      return "ok"
+      return root.ipcResult(root.openLive(c.id))
     }
-    function reload(): string { root.reload(); return "ok" }
-    function latest(): string { root.openLatest(); return "ok" }
-    function play(event: string): string { root.play(event); return "ok" }
+    function reload(): string { return root.ipcResult(root.reload()) }
+    function latest(): string { return root.ipcResult(root.openLatest()) }
+    function play(event: string): string { return root.ipcResult(root.play(event)) }
     function playLatest(): string {
       if (root.history.length === 0) return "no events"
-      root.playLatest()
-      return "ok"
+      return root.ipcResult(root.play(root.history[0].id))
     }
     function silence(minutes: string): string { root.silence(minutes); return "ok" }
     function resume(): string { root.resume(); return "ok" }
@@ -593,7 +599,7 @@ Item {
     function toggleHome(): string { return homeMode("toggle") }
     function toggleSilence(): string { root.toggleSilence(); return root.silenced ? "silenced" : "alerting" }
     function restart(): string { root.restart(); return "ok" }
-    function setup(): string { root.setup(); return "ok" }
+    function setup(): string { root.setup(); return root.ipcResult(root.setupOpen) }
     function status(): string { return root.status + (root.message !== "" ? ": " + root.message : "") }
     function cameras(): string {
       return root.cameras.map(function(c, i) { return (i + 1) + ". " + c.name + (c.online ? "" : " (offline)") }).join("\n")

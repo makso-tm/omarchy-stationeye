@@ -31,7 +31,13 @@ function panel() {
     state.setupOpen = true
     state.send({ cmd: "setup.load" })
   }
-  state.send = (cmd) => { if (Protocol.canSend(true, state.mismatch)) state.sent.push(cmd.cmd) }
+  state.send = (cmd) => {
+    if (!Protocol.canSend(true, state.mismatch)) return false
+    state.sent.push(cmd.cmd)
+    return true
+  }
+  // An IPC command such as reload or play, as in Service.qml ShellIpc.
+  state.ipc = (cmd) => Protocol.commandResult(state.send({ cmd: cmd }), state.mismatch)
   return state
 }
 
@@ -113,5 +119,16 @@ p.line({ t: "status", state: "online" })
 assert.strictEqual(p.status, "online")
 assert.strictEqual(Protocol.startState(false), "starting")
 assert.strictEqual(Protocol.startState(true), "outdated")
+
+// IPC commands report a dropped command instead of "ok".
+p = panel()
+p.line({ t: "hello", protocol: 4 })
+assert.strictEqual(p.ipc("reload"), "outdated: restart needed")
+assert.strictEqual(p.ipc("play"), "outdated: restart needed")
+assert.deepStrictEqual(p.sent, [])
+p.line({ t: "hello", protocol: PANEL })
+assert.strictEqual(p.ipc("reload"), "ok")
+assert.strictEqual(Protocol.commandResult(false, false), "not sent")
+assert.strictEqual(Protocol.commandResult(undefined, false), "not sent")
 
 console.log("protocol: ok")

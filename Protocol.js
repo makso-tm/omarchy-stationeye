@@ -34,3 +34,10 @@ function opensSetup(mismatch) {
 function startState(mismatch) {
   return mismatch === true ? "outdated" : "starting"
 }
+
+// What an IPC command that asks the daemon for something reports: "ok" when the
+// command went out, otherwise why not, so a script can ask for a restart.
+function commandResult(sent, mismatch) {
+  if (sent === true) return "ok"
+  return mismatch === true ? "outdated: restart needed" : "not sent"
+}
