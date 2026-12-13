@@ -34,9 +34,12 @@ assert.strictEqual(SetupLoad.replacesForm(false, null, saved), true)
 
 // #27: the form, as Service.qml drives it, takes input only once no answer can replace it.
 function formModel() {
-  const m = { open: false, pending: false, first: false, running: true, loaded: null }
+  const m = { open: false, pending: false, first: false, running: true, loaded: null, probe: null, loads: 0 }
   m.waits = () => SetupLoad.waitsForSettings(m.first)
-  m.openForm = () => { if (!m.open) m.first = true; m.open = true; m.pending = true }
+  m.openForm = () => {
+    if (!SetupLoad.startsOpening(m.open)) return
+    m.probe = null; m.first = true; m.open = true; m.pending = true; m.loads++
+  }
   m.hello = () => SetupLoad.needsReload(m.open, m.pending)   // a new daemon asks again
   m.answer = (msg) => {
     m.pending = false
@@ -76,5 +79,28 @@ function formModel() {
   m.answer(Object.assign({}, saved))
   assert.strictEqual(m.waits(), false)
 }
+
+{
+  // #34: setup invoked again after a successful NAS check only brings the form forward:
+  // the check result stays (account fields and Save available), nothing is reloaded,
+  // and the input stays enabled.
+  const m = formModel()
+  m.openForm()
+  m.answer(Object.assign({}, saved))
+  m.probe = { op: "probe", ok: true, host: "nas.lan" }
+  m.openForm()
+  m.openForm()
+  assert.deepStrictEqual(m.probe, { op: "probe", ok: true, host: "nas.lan" })
+  assert.strictEqual(m.loads, 1)
+  assert.strictEqual(m.pending, false)
+  assert.strictEqual(m.waits(), false)
+  // Closed and opened again, it starts over (#27).
+  m.open = false
+  m.openForm()
+  assert.strictEqual(m.probe, null)
+  assert.strictEqual(m.waits(), true)
+}
+assert.strictEqual(SetupLoad.startsOpening(false), true)
+assert.strictEqual(SetupLoad.startsOpening(true), false)
 
 console.log("connect-form.test.js: ok")
