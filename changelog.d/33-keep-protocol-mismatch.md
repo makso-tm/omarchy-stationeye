@@ -1,2 +1,2 @@
 ### Fixed
-- After the panel and a running daemon turn out to speak different protocol versions, the panel keeps asking for a restart until a compatible daemon starts, and no longer sends it settings or commands (#33).
+- After the panel and a running daemon turn out to speak different protocol versions, the panel keeps asking for a restart until a compatible daemon starts, and no longer sends it settings or commands (#33). The setup form no longer hides the restart action, the prompt survives a restarted daemon that exits before it answers, and IPC commands report that a restart is needed instead of `ok`.

@@ -354,6 +354,7 @@ Item {
         setState("outdated", "")
         return
       }
+      if (status === "outdated") setState("starting", "")   // until its first status
       pushAlerts()
       if (watching) pushWatch()
       if (SetupLoad.needsReload(setupOpen, setupLoadPending)) setupStep("load", {})
@@ -501,7 +502,8 @@ Item {
     command: ["python3", "-c", "import sys; sys.exit(sys.version_info < (3, 11))"]
     onExited: function(code) {
       if (code === 0) {
-        root.setState("starting", "")
+        // Still "outdated" until the new process sends a compatible hello.
+        root.setState(Protocol.startState(root._protocolMismatch), "")
         daemon.running = true
         return
       }

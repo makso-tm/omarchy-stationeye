@@ -99,4 +99,19 @@ assert.strictEqual(p.setupOpen, true)
 assert.strictEqual(Protocol.opensSetup(false), true)
 assert.strictEqual(Protocol.opensSetup(true), false)
 
+// A restart after a mismatch: the new process starts and exits before its hello.
+// The panel keeps "outdated" (and so the restart action) throughout.
+p = panel()
+p.line({ t: "hello", protocol: 4 })
+p.status = Protocol.startState(p.mismatch)        // probe ok, daemon starting
+assert.strictEqual(p.status, "outdated")
+if (p.status !== "outdated") p.status = "offline"  // daemonExited
+assert.strictEqual(p.status, "outdated")
+p.status = Protocol.startState(p.mismatch)        // automatic retry
+p.line({ t: "hello", protocol: PANEL })
+p.line({ t: "status", state: "online" })
+assert.strictEqual(p.status, "online")
+assert.strictEqual(Protocol.startState(false), "starting")
+assert.strictEqual(Protocol.startState(true), "outdated")
+
 console.log("protocol: ok")

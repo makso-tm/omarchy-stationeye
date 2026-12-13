@@ -27,3 +27,10 @@ function canSend(running, mismatch) {
 function opensSetup(mismatch) {
   return mismatch !== true
 }
+
+// The panel state while a new daemon process starts. A mismatch lasts until that
+// process sends a compatible hello, so the restart prompt stays up even if it exits
+// before saying hello.
+function startState(mismatch) {
+  return mismatch === true ? "outdated" : "starting"
+}
