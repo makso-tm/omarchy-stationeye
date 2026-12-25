@@ -19,7 +19,9 @@ Surveillance Station ──RTSP────────────────�
 - **See every camera at a glance.** Click the icon for a grid of stills that
   refreshes every few seconds while the panel is open, and only then. Surveillance
   Station always hands out stills at the camera's full resolution (about 0.3–0.8 MB
-  each for a 4K camera); the panel decodes them at tile size.
+  each for a 4K camera); the panel decodes them at tile size. Only the tiles in view
+  are refreshed, cameras with motion first, and with many cameras the others refresh
+  less often so the stills stay under about 20 Mbit/s.
 - **Get told when something moves.** When a camera starts a motion recording,
   the icon lights up and a notification with the camera's still pops up; click
   it to watch live. Silence alerts for a while, mute single cameras, and Do Not
@@ -262,7 +264,7 @@ Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `snapshotIntervalSec` | `3` | How often the stills refresh while the panel is open (1–60) |
+| `snapshotIntervalSec` | `3` | Shortest time between refreshes of a still while the panel is open (1–60); with many cameras in view it grows to keep the stills under about 20 Mbit/s. Set 10 or 30 for a slow link such as a VPN |
 | `desktop` | `true` | Show notifications; `false` keeps alerts to the icon and the panel |
 | `recentEvents` | `5` | How many events the panel lists (0–20; 0 hides them) |
 | `muted` | `[]` | Camera ids that never alert |
@@ -301,8 +303,9 @@ In DSM you can then delete the Stationeye account.
   or the camera wall.
 - **Background processes:** `stationeye watch` (Python), run by the shell while the
   plugin is enabled. It logs in, checks for new recordings every 3 seconds,
-  refreshes the camera list and reads Home Mode every 30 seconds, and fetches stills while the panel
-  is open and for each notification. `mpv`, one per open live feed, wall feed or recording;
+  refreshes the camera list and reads Home Mode every 30 seconds, and fetches the stills
+  in view while the panel is open and one for each notification. `mpv`, one per open
+  live feed, wall feed or recording;
   `notify-send` for each notification.
 - **Files:** `~/.config/stationeye/env` (mode 600); camera stills and the last
   20 notification stills, and recordings while they play, in

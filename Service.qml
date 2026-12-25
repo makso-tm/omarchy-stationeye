@@ -252,7 +252,11 @@ Item {
   }
 
   function pushWatch() {
-    send({ cmd: "watch", on: watching, interval: snapshotInterval })
+    var msg = { cmd: "watch", on: watching, interval: snapshotInterval }
+    // Only the stills an open panel shows are refreshed (#60); until a panel has said
+    // which, the daemon refreshes all of them.
+    if (Object.keys(shownBy).length > 0) msg.cameras = shownCameras
+    send(msg)
   }
 
   function setWatching(key, on) {
@@ -261,8 +265,28 @@ Item {
     if (on) next[key] = true
     var was = watching
     watchers = next
+    if (!on && shownBy[key] !== undefined) setShown(key, null)
     if (watching) unseen = 0
     if (watching !== was) pushWatch()
+  }
+
+  // The cameras whose tiles each open panel shows (one panel per bar), keyed like watchers;
+  // null forgets a panel.
+  property var shownBy: ({})
+  readonly property var shownCameras: {
+    var all = []
+    for (var k in shownBy)
+      for (var i = 0; i < shownBy[k].length; i++)
+        if (all.indexOf(shownBy[k][i]) < 0) all.push(shownBy[k][i])
+    return all
+  }
+  function setShown(key, ids) {
+    var next = {}
+    for (var k in shownBy) if (k !== key) next[k] = shownBy[k]
+    if (ids) next[key] = ids.map(String)
+    if (JSON.stringify(next) === JSON.stringify(shownBy)) return
+    shownBy = next
+    if (watching) pushWatch()
   }
 
   // ------------------------------------------------------------ camera wall

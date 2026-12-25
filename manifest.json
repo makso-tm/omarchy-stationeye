@@ -40,7 +40,7 @@
         "key": "snapshotIntervalSec",
         "type": "integer",
         "label": "Grid refresh (seconds)",
-        "description": "How often the camera stills refresh while the panel is open.",
+        "description": "Shortest time between refreshes of a camera still while the panel is open. With many cameras in view it grows to keep the stills under about 20 Mbit/s; set 10 or 30 for a slow link.",
         "min": 1,
         "max": 60,
         "step": 1,
