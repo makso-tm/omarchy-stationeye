@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from stationeye import daemon, notify, syno
+from stationeye import daemon, net, notify, syno
 
 
 def raw(event_id, camera, label, recording, start=1_000, stop=0):
@@ -146,6 +146,32 @@ class Polling(unittest.TestCase):
         self.assertEqual(len(self.ends()), 1)
         # The first check, then the newest page and OLDER_PAGES older ones.
         self.assertEqual(self.d.session.events_page.call_count, 2 + daemon.OLDER_PAGES)
+
+
+    def test_running_recording_outlives_the_history_limit(self):
+        # #50: a running recording, confirmed further back, stays tracked while newer
+        # events fill the history past KNOWN_EVENTS, and still gets its one end.
+        self.poll(raw(2, 7, 258, True))
+        for i in range(daemon.KNOWN_EVENTS):
+            self.d.known[str(10_000 + i)] = syno.Event(str(10_000 + i), "7", "motion", 2000, 2001, False)
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[raw(2, 7, 258, True)]])
+        self.assertIn("2", self.d.known)
+        self.assertEqual(len(self.d.known), daemon.KNOWN_EVENTS)
+        self.assertNotIn("10000", self.d.known)         # the oldest finished one went instead
+        finished = raw(2, 7, 258, False, start=1000, stop=1500)
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[finished]])
+        [end] = self.ends()
+        self.assertEqual(end["end"], 1_500_000)
+
+    def test_certificate_change_on_an_older_page_stops_like_on_the_first(self):
+        self.poll(raw(2, 7, 258, True))
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=net.CertMismatch("ab" * 32))
+        self.assertIsNone(self.d.session)
+        self.assertEqual(self.d.next_events, float("inf"))
+        self.assertEqual(self.d.next_refresh, float("inf"))
+        statuses = [m for m in map(json.loads, self.stream.getvalue().splitlines()) if m["t"] == "status"]
+        self.assertEqual(statuses[-1]["state"], "cert")
+        self.assertEqual(self.ends(), [])
 
 
 class Filtering(unittest.TestCase):
