@@ -80,7 +80,10 @@ class EventDeadlines(Harness):
                 raise queue.Empty
             return None
 
+        # The loop also wakes every STOP_POLL seconds to see a stop asked by a signal
+        # (#84); a long cap shows the deadline it computes.
         with mock.patch.object(daemon.time, "monotonic", side_effect=lambda: now), \
+             mock.patch.object(daemon, "STOP_POLL", 3600), \
              mock.patch.object(daemon.threading, "Thread"), \
              mock.patch.object(self.d, "connect", side_effect=connect), \
              mock.patch.object(self.d.commands, "get", side_effect=read_command):
