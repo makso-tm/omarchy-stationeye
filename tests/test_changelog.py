@@ -41,12 +41,25 @@ class FragmentTest(unittest.TestCase):
         problems = check("### Fixed\n- No reference\n  - Nested item (#28).\n")
         self.assertIn("line 2: the entry does not end with its issue, as (#28)", problems)
         self.assertIn("line 3: nested bullet; write it as its own - entry", problems)
-        for marker in ("-", "*", "+", "1.", "2)"):
+        for marker in ("-", "*", "+", "1.", "1)", "01."):
             with self.subTest(marker=marker):
                 self.assertIn("line 3: nested bullet; write it as its own - entry",
                               check(f"### Fixed\n- Top (#28).\n    {marker} nested (#28).\n"))
+        # After a blank line any number starts a list.
+        for marker in ("2.", "2)", "2026."):
+            with self.subTest(marker=marker):
+                self.assertIn("line 4: nested bullet; write it as its own - entry",
+                              check(f"### Fixed\n- Top (#28).\n\n  {marker} nested (#28).\n"))
         # Wrapped text that merely starts with a hyphenated word or number still works.
         self.assertEqual(check("### Fixed\n- A long entry about\n  -rf flags and\n  2.5 seconds (#28).\n"), [])
+
+    def test_wrapped_text_starting_with_a_number_is_no_list(self):
+        # #42: only 1 starts a list inside wrapped text, as in CommonMark.
+        self.assertEqual(check("### Fixed\n- Corrected dates after December\n"
+                               "  2026. Older entries remain available (#28).\n"), [])
+        self.assertEqual(check("### Fixed\n- Waits up to\n  30) seconds, then\n  retries (#28).\n"), [])
+        self.assertIn("line 3: nested bullet; write it as its own - entry",
+                      check("### Fixed\n- Steps\n  1. First (#28).\n"))
 
     def test_unreadable_fragment_is_reported_and_checking_goes_on(self):
         with tempfile.TemporaryDirectory() as tmp:
