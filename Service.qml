@@ -284,6 +284,14 @@ Item {
     var was = watching
     watchers = next
     if (!on && shownBy[key] !== undefined) setShown(key, null)
+    // A panel that opens shows nothing yet as far as the daemon knows: until it reports
+    // its tiles (a moment later), no still of a hidden camera is fetched (#73).
+    if (on && shownBy[key] === undefined) {
+      var shown = {}
+      for (var s in shownBy) shown[s] = shownBy[s]
+      shown[key] = []
+      shownBy = shown
+    }
     if (watching) unseen = 0
     if (watching !== was) pushWatch()
   }
@@ -323,13 +331,16 @@ Item {
     if (wallMonitor !== "") monitors.push(wallMonitor)
     if (screenName) monitors.push(String(screenName))
     wallError = ""
-    if (action !== "close") wallBusy = true
+    if (action !== "close" && action !== "update") wallBusy = true
     var sent = send({ cmd: "wall", action: action, grid: wallGrid, monitors: monitors,
                       linger: wallLinger, waiting: strings.t("wall.waiting") })
     if (!sent) wallBusy = false
     return sent
   }
   function openWall(screenName) { return wallCommand("open", screenName) }
+  // An open wall takes new settings in place (#75).
+  readonly property string _wallSettingsKey: wallGrid.join("x") + "/" + wallLinger
+  on_WallSettingsKeyChanged: if (wallOpen) wallCommand("update", "")
   function openMotionWall(screenName) { return wallCommand("motion", screenName) }
   function closeWall() { return wallCommand("close", "") }
   function toggleWall(screenName) { return wallOpen ? closeWall() : openWall(screenName) }
