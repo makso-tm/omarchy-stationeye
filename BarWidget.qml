@@ -4,6 +4,8 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Alerts.js" as Alerts
+import "CameraGrid.js" as CameraGrid
+import "ShownTiles.js" as ShownTiles
 
 // The bar half of the plugin: the camera icon, and the panel it opens with a grid of
 // camera stills, the connection state, and the connect form. All state lives in
@@ -123,10 +125,48 @@ Panel {
   }
 
   // ------------------------------------------------------------ grid geometry
-  readonly property int columns: cameras.length > 4 ? 3 : 2
+  // Fewer, larger tiles when they fit; up to five columns of smaller ones when the grid
+  // would not fit the bar's monitor (#59). Beyond that the panel scrolls.
   readonly property int gridGap: Style.space(8)
-  readonly property int panelWidth: columns * Style.space(columns === 3 ? 196 : 232) + (columns - 1) * gridGap
+  readonly property var tileWidths: ({ 2: Style.space(232), 3: Style.space(196), 4: Style.space(172), 5: Style.space(150) })
+  readonly property real panelChrome: panel.padding * 2 + Border.left(panel.borderSpec) + Border.right(panel.borderSpec)
+  readonly property real gridMaxWidth: panel.availableCardWidth - panelChrome
+  readonly property real gridMaxHeight: panel.availableCardHeight - panel.verticalContentInset - nonGridHeight
+  readonly property int columns: CameraGrid.columns(cameras.length, gridMaxWidth, gridMaxHeight, tileWidths, gridGap)
+  readonly property int panelWidth: CameraGrid.width(columns, tileWidths, gridGap)
+  // The height of everything in the panel but the grid. Measured after layout rather than
+  // bound, since the grid's width changes the other sections' wrapping. While the panel is
+  // open it only grows, so a column change can never flip back and forth.
+  property real nonGridHeight: 0
+  function measureNonGrid() {
+    var h = column.implicitHeight - (tileGrid.visible ? tileGrid.height : 0)
+    if (h - nonGridHeight >= 1 || (!opened && nonGridHeight - h >= 1)) nonGridHeight = h
+  }
   readonly property real tileWidth: Math.floor((column.width - (columns - 1) * gridGap) / columns)
+
+  // ------------------------------------------------------------ shown tiles
+  // The cameras whose tiles are in view, so the daemon refreshes only those (#60). Sent a
+  // moment after scrolling settles; nothing while the tiles are hidden.
+  function shownCameraIds() {
+    if (!opened || setupOpen || sections.indexOf("tiles") < 0 || !panelFlick || panelFlick.height <= 0) return []
+    var shown = ShownTiles.indices(cameras.length, columns, tileGrid.y, Math.round(tileWidth * 9 / 16),
+                                   gridGap, panelFlick.contentY, panelFlick.contentY + panelFlick.height)
+    return shown.map(function(i) { return cameras[i].id })
+  }
+  function scheduleShown() { if (opened) shownTimer.restart() }
+
+  Timer {
+    id: shownTimer
+    interval: 300
+    onTriggered: if (root.service && root.opened) root.service.setShown(root.watchKey, root.shownCameraIds())
+  }
+  Connections {
+    target: panelFlick
+    function onContentYChanged() { root.scheduleShown() }
+    function onHeightChanged() { root.scheduleShown() }
+  }
+  onColumnsChanged: scheduleShown()
+  onCamerasChanged: scheduleShown()
 
   // ------------------------------------------------------------ keyboard cursor
   readonly property var silenceOptions: [
@@ -307,13 +347,21 @@ Panel {
 
   onOpenedChanged: {
     if (service) service.setWatching(watchKey, opened)
+    scheduleShown()
+    Qt.callLater(measureNonGrid)
     if (!opened) return
     cursorActive = false
     if (panelFlick) panelFlick.contentY = 0
     focusContent()
   }
-  onSetupOpenChanged: if (opened) focusContent()
-  onSectionsChanged: if (cursorActive) ensureCursor()
+  onSetupOpenChanged: {
+    if (opened) focusContent()
+    scheduleShown()
+  }
+  onSectionsChanged: {
+    if (cursorActive) ensureCursor()
+    scheduleShown()
+  }
   Component.onDestruction: if (service) service.setWatching(watchKey, false)
 
   BarIconButton {
@@ -345,8 +393,8 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: root.setupOpen ? setupForm.initialFocusItem : keyCatcher
-    contentWidth: panel.fittedContentWidth(root.panelWidth + panel.padding * 2 + Border.left(panel.borderSpec) + Border.right(panel.borderSpec))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(900))
+    contentWidth: panel.fittedContentWidth(root.panelWidth + root.panelChrome)
+    contentHeight: panel.fittedContentHeight(column.implicitHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -385,6 +433,7 @@ Panel {
           id: column
           width: panelFlick.width
           spacing: Style.space(12)
+          onImplicitHeightChanged: Qt.callLater(root.measureNonGrid)
 
           PanelHero {
             width: parent.width
@@ -634,6 +683,7 @@ Panel {
           }
 
           Grid {
+            id: tileGrid
             visible: root.sections.indexOf("tiles") >= 0
             columns: root.columns
             spacing: root.gridGap

@@ -4,7 +4,7 @@ It talks JSON lines: commands arrive on stdin, state leaves on stdout. Only one 
 type ever carries a secret, and only inbound: `setup.save` with the password the user
 typed into the connect form. Nothing secret is ever written to stdout.
 
-    stdin   {"cmd": "watch", "on": true, "interval": 3}
+    stdin   {"cmd": "watch", "on": true, "interval": 3, "cameras": ["7", "8"]}
             {"cmd": "live", "camera": "7"}
             {"cmd": "wall", "action": "open", "grid": [2, 2], "monitors": ["DP-1", "eDP-1"]}
             ("open" | "motion" | "next" | "prev" | "close"; "motion" also takes
@@ -28,7 +28,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import PROTOCOL, VERSION, config, eventlog, playback, keyring, live, net, notify, syno, wall
+from . import PROTOCOL, VERSION, config, eventlog, playback, keyring, live, net, notify, stills, syno, wall
 
 CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-alive)
 EVENT_POLL = 3.0           # seconds between checks for new recordings
@@ -80,6 +80,9 @@ class Daemon:
         self.watching = False
         self.interval = 3.0
         self.watch_event = threading.Event()
+        self.visible: set[str] | None = None    # cameras the panel shows; None: all
+        self.last_still: dict[str, float] = {}  # camera id -> monotonic time of the last fetch
+        self.still_bytes = 0.0                  # running average size of a still
         self.next_refresh = 0.0
         self.backoff = BACKOFF_MIN
         self.players = live.Players()
@@ -449,18 +452,19 @@ class Daemon:
 
     # ------------------------------------------------------------ snapshots
 
-    def fetch_snapshot(self, camera: syno.Camera) -> None:
+    def fetch_snapshot(self, camera: syno.Camera) -> int:
+        """Fetches and saves one still; returns its size in bytes, 0 when none came."""
         session = self.session
         if not session or not camera.online or not _CAMERA_ID.match(camera.id):
-            return
+            return 0
         try:
             data = session.snapshot(camera.id)
         except (net.NetError, syno.ApiError) as err:
             self.log(f"snapshot {camera.id}: {err}")
-            return
+            return 0
         if not data.startswith(b"\xff\xd8"):
             self.log(f"snapshot {camera.id}: not a JPEG")
-            return
+            return 0
         path = Path(self.snapshot_path(camera.id))
         tmp = path.with_suffix(".tmp")
         try:
@@ -474,26 +478,45 @@ class Daemon:
                 tmp.unlink()
             except OSError:
                 pass
-            return
+            return len(data)
         seq = self.seq.get(camera.id, 0) + 1
         self.seq[camera.id] = seq
         self.out("snapshot", camera=camera.id, seq=seq)
+        return len(data)
+
+    def motion_cameras(self) -> set[str]:
+        """Cameras with a motion recording running now."""
+        return {ev.camera for ev in list(self.known.values()) if ev.recording and ev.alerting}
 
     def snapshot_loop(self) -> None:
-        """Refreshes every camera's still while the panel is open, a few at a time."""
+        """Refreshes the stills the panel shows while it is open, a few at a time: cameras
+        with motion at the user's interval, the others at one that keeps the traffic within
+        budget (#60)."""
         with ThreadPoolExecutor(SNAPSHOT_WORKERS) as pool:
             while not self.stopping:
                 self.watch_event.wait()
                 self.watch_event.clear()
                 while self.watching and self.session and not self.stopping:
-                    started = time.monotonic()
-                    for future in [pool.submit(self.fetch_snapshot, c) for c in list(self.cameras)]:
+                    visible = self.visible
+                    targets = {c.id: c for c in list(self.cameras) if visible is None or c.id in visible}
+                    ids = list(targets)
+                    active = self.motion_cameras()
+                    longer = stills.interval(self.interval, len(ids), self.still_bytes)
+                    now = time.monotonic()
+                    due = stills.due(ids, active, self.last_still, now, self.interval, longer)
+                    for camera_id, future in [(c, pool.submit(self.fetch_snapshot, targets[c])) for c in due]:
                         try:
-                            future.result()
+                            size = future.result()
                         except Exception as err:  # one camera's failure must not end the loop
                             self.log(f"snapshot: {type(err).__name__}: {err}")
-                    wait = max(0.2, self.interval - (time.monotonic() - started))
-                    if self.watch_event.wait(wait):
+                            size = 0
+                        # From the round's start, as the interval counts from the request;
+                        # also after a failure, so an offline camera waits its turn.
+                        self.last_still[camera_id] = now
+                        if size:
+                            self.still_bytes = size if not self.still_bytes else 0.8 * self.still_bytes + 0.2 * size
+                    pause = stills.wait(ids, active, self.last_still, time.monotonic(), self.interval, longer)
+                    if self.watch_event.wait(pause):
                         self.watch_event.clear()
 
     # ------------------------------------------------------------ commands
@@ -506,6 +529,10 @@ class Daemon:
                 self.interval = max(1.0, min(60.0, float(msg.get("interval", 3))))
             except (TypeError, ValueError):
                 self.interval = 3.0
+            # The cameras whose tiles the panel shows; without the field, all of them.
+            shown = msg.get("cameras")
+            self.visible = ({str(c) for c in shown[:256] if _CAMERA_ID.match(str(c))}
+                            if isinstance(shown, list) else None)
             self.watch_event.set()
         elif cmd == "snapshot":
             cam = self.camera(msg.get("camera"))
