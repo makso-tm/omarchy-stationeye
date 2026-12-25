@@ -14,7 +14,8 @@ import sys
 
 NAME = re.compile(r"^([0-9]+)-[a-z0-9-]+\.md$")
 HEADING = re.compile(r"^### (Added|Changed|Fixed|Removed|Security|Breaking)$")
-NESTED = re.compile(r"^\s+(?:[-*+]|[0-9]+[.)])(?:\s|$)")
+BULLET = re.compile(r"^\s+[-*+](?:\s|$)")
+ORDERED = re.compile(r"^\s+([0-9]{1,9})[.)](?:\s|$)")
 REFS = re.compile(r"\((#[0-9]+(?:, #[0-9]+)*)\)\.?$")
 
 
@@ -22,6 +23,16 @@ def refs(line):
     """Issue numbers in the trailing "(#12, #13)" of a line, or None."""
     m = REFS.search(line)
     return {int(r[1:]) for r in m.group(1).split(", ")} if m else None
+
+
+def nested(line, continues):
+    """Whether an indented line starts a nested list. A numbered line that continues an
+    entry's text starts one only from 1, as in CommonMark: "  2026. Older" is wrapped
+    text, "  1. First" a list (#42). After a blank line any number starts one."""
+    if BULLET.match(line):
+        return True
+    m = ORDERED.match(line)
+    return bool(m) and (not continues or int(m.group(1)) == 1)
 
 
 def check_text(issue, text):
@@ -41,7 +52,10 @@ def check_text(issue, text):
                 problems.append(f"line {start}: the entry does not reference #{issue}, the issue in the file name")
         entry = None
 
+    previous = ""
     for n, line in enumerate(text.splitlines(), 1):
+        # Text right after an entry's line continues it, so a number there is no list.
+        continues, previous = entry is not None and previous != "", line
         if HEADING.match(line):
             done_entry()
             section = True
@@ -51,7 +65,7 @@ def check_text(issue, text):
                 problems.append(f"line {n}: entry before the first ### heading")
             entry = [n, refs(line)]
             entries += 1
-        elif NESTED.match(line):
+        elif nested(line, continues):
             problems.append(f"line {n}: nested bullet; write it as its own - entry")
         elif re.match(r"^  .", line):
             if entry is None:
