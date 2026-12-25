@@ -4,6 +4,37 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-26
+
+### Added
+- A camera wall: the panel, or a key binding, opens the live feeds of the online
+  cameras in a fixed grid on one monitor, one floating `mpv` window per slot (2x2 by
+  default, up to 4x4 with the `wallGrid` setting), a page at a time, with a
+  placeholder in empty slots. `wallMonitor` can pin it to a monitor (#61).
+- A motion-only camera wall: the grid shows just the cameras recording motion, each in
+  its own slot until `wallLingerSec` seconds (30 by default) after its motion ends,
+  with placeholders waiting in the free slots. Muted cameras stay off it (#62).
+- A settings view in the panel: **Settings** changes every option (grid refresh,
+  notifications, recent events, Home Mode quiet, event log, camera wall grid, monitor
+  and linger), saved at once, and leads to the NAS connection form, which it replaces
+  as the panel's button (#67).
+
+### Changed
+- The camera grid uses up to five columns of smaller tiles when the cameras would not
+  fit the screen, and the panel can grow to the height of the bar's monitor; with more
+  cameras than that, it scrolls (#59).
+- The panel refreshes only the camera stills in view, cameras with motion first, and
+  with many cameras in view it refreshes the others less often to keep the stills
+  under about 20 Mbit/s. The grid refresh setting is now the shortest time between
+  refreshes (#60).
+
+### Fixed
+- Edge cases at extreme sizes: running recordings no longer count against the history
+  of finished events, so a finished event the panel offers stays playable; an alert of
+  a camera new to the list waits until the panel has sent the mutes for that list, so
+  a camera muted beyond the 1000 ids sent stays quiet when it returns; and the panel
+  deduplicates saved mutes in linear time (#56).
+
 ## [0.4.6] - 2026-12-25
 
 ### Fixed
