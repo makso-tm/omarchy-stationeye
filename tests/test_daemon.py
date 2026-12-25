@@ -1,5 +1,6 @@
 import io
 import json
+import queue
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,56 @@ class Unconfigured(Harness):
         msg = self.last("setup")
         self.assertFalse(msg["configured"])
         self.assertNotIn("password", msg)
+
+
+class EventDeadlines(Harness):
+    def test_reload_without_session_waits_and_reconnect_resumes_polling(self):
+        # Start from a connected session with a scheduled event poll. The first
+        # reload finds no configuration; the second simulates restoring it.
+        now = 0.0
+        first_session = mock.Mock()
+        restored_session = mock.Mock()
+        restored_session.events.return_value = []
+        self.d.session = first_session
+        self.d.next_refresh = daemon.CAMERA_REFRESH
+        self.d.next_events = daemon.EVENT_POLL
+        real_connect = self.d.connect
+        connections = 0
+
+        def connect():
+            nonlocal connections
+            connections += 1
+            if connections == 2:
+                real_connect()
+                self.assertIsNone(self.d.session)
+            elif connections == 3:
+                self.d.session = restored_session
+                self.d.next_refresh = now + daemon.CAMERA_REFRESH
+                self.d.poll_events()
+
+        waits = []
+
+        def read_command(*, timeout):
+            nonlocal now
+            waits.append(timeout)
+            if len(waits) == 1:
+                now = daemon.EVENT_POLL + 1
+                return {"cmd": "reload"}
+            if len(waits) == 2:
+                return {"cmd": "reload"}
+            if len(waits) == 3:
+                now += daemon.EVENT_POLL
+                raise queue.Empty
+            return None
+
+        with mock.patch.object(daemon.time, "monotonic", side_effect=lambda: now), \
+             mock.patch.object(daemon.threading, "Thread"), \
+             mock.patch.object(self.d, "connect", side_effect=connect), \
+             mock.patch.object(self.d.commands, "get", side_effect=read_command):
+            self.assertEqual(self.d.run(), 0)
+
+        self.assertEqual(waits, [daemon.EVENT_POLL, 3600, daemon.EVENT_POLL, daemon.EVENT_POLL])
+        self.assertEqual(restored_session.events.call_count, 2)
 
 
 class SetupSave(Harness):

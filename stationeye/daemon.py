@@ -712,7 +712,10 @@ class Daemon:
         threading.Thread(target=self.snapshot_loop, daemon=True).start()
         self.guarded(self.connect)
         while True:
-            timeout = max(0.0, min(self.next_refresh, self.next_events) - time.monotonic())
+            # tick only polls events while connected. An expired event deadline
+            # from a disconnected session must not keep the command queue spinning.
+            event_deadline = self.next_events if self.session else float("inf")
+            timeout = max(0.0, min(self.next_refresh, event_deadline) - time.monotonic())
             try:
                 msg = self.commands.get(timeout=min(timeout, 3600))
             except queue.Empty:
