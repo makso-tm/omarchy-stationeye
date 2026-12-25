@@ -100,6 +100,60 @@ function formModel() {
   assert.strictEqual(m.probe, null)
   assert.strictEqual(m.waits(), true)
 }
+{
+  // #39: the service, as Service.qml handles a load answer, with two bar widgets' forms bound
+  // to it. Forms only restore their fields; the service sends the probe commands.
+  function service() {
+    const m = { open: false, pending: false, first: false, loaded: null, sent: [], resets: [0, 0] }
+    m.openForm = () => {
+      if (!SetupLoad.startsOpening(m.open)) return
+      m.first = true; m.open = true; m.pending = true; m.sent.push("setup.load")
+    }
+    m.close = () => { m.open = false; m.pending = false }
+    m.answer = (msg) => {
+      const outcome = SetupLoad.loadOutcome(m.open, m.first, m.loaded, msg)
+      if (!m.open) return
+      m.pending = false; m.first = false
+      if (outcome.apply) { m.loaded = msg; m.resets = m.resets.map((n) => n + 1) }
+      if (outcome.probeHost !== "") m.sent.push("setup.probe " + outcome.probeHost)
+    }
+    m.probes = () => m.sent.filter((c) => c.startsWith("setup.probe")).length
+    return m
+  }
+  {
+    // Reopening with an unchanged saved address: both forms restore, one probe.
+    const m = service()
+    m.openForm(); m.answer(Object.assign({}, saved))
+    m.close()
+    m.sent = []
+    m.openForm(); m.answer(Object.assign({}, saved))
+    assert.deepStrictEqual(m.resets, [2, 2])
+    assert.deepStrictEqual(m.sent, ["setup.load", "setup.probe nas.lan"])
+    // A repeated answer while open probes nothing more.
+    m.answer(Object.assign({}, saved))
+    assert.strictEqual(m.probes(), 1)
+  }
+  {
+    // Cancelled before the answer: the late answer neither restores nor probes.
+    const m = service()
+    m.openForm(); m.close()
+    m.answer(Object.assign({}, saved))
+    assert.strictEqual(m.probes(), 0)
+    assert.strictEqual(m.loaded, null)
+    assert.deepStrictEqual(m.resets, [0, 0])
+  }
+  {
+    // No saved address: fields restore, nothing to probe.
+    const m = service()
+    m.openForm(); m.answer({ op: "load", configured: false, host: "" })
+    assert.strictEqual(m.probes(), 0)
+    assert.deepStrictEqual(m.resets, [1, 1])
+  }
+  assert.strictEqual(JSON.stringify(SetupLoad.loadOutcome(false, true, null, saved)), JSON.stringify({ apply: false, probeHost: "" }))
+  assert.strictEqual(JSON.stringify(SetupLoad.loadOutcome(true, true, saved, Object.assign({}, saved))), JSON.stringify({ apply: true, probeHost: "nas.lan" }))
+  assert.strictEqual(JSON.stringify(SetupLoad.loadOutcome(true, false, saved, Object.assign({}, saved))), JSON.stringify({ apply: false, probeHost: "" }))
+}
+
 assert.strictEqual(SetupLoad.startsOpening(false), true)
 assert.strictEqual(SetupLoad.startsOpening(true), false)
 
