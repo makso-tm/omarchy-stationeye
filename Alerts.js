@@ -47,11 +47,12 @@ var DAEMON_MUTES = 1000
 function daemonMutes(muted, cameras) {
   var listed = {}
   for (var i = 0; i < cameras.length; i++) listed[String(cameras[i].id)] = true
-  var first = [], rest = []
+  var first = [], rest = [], seen = {}
   for (var j = 0; j < muted.length; j++) {
     var id = String(muted[j])
-    if (first.indexOf(id) >= 0 || rest.indexOf(id) >= 0) continue
-    if (listed[id]) first.push(id)
+    if (seen[id] === true) continue
+    seen[id] = true
+    if (listed[id] === true) first.push(id)
     else rest.push(id)
   }
   return first.concat(rest).slice(0, DAEMON_MUTES)

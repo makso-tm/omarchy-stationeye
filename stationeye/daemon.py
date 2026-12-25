@@ -37,7 +37,9 @@ EVENT_PAGE = 30            # recordings asked for per check
 OLDER_PAGE = 100           # recordings per page when looking for a running one further back
 OLDER_PAGES = 5            # pages looked through before a missing running recording counts as ended
 HISTORY = 20               # past alerts sent to the panel after connecting
-KNOWN_EVENTS = 400
+KNOWN_EVENTS = 400         # finished events remembered; running ones do not count
+PANEL_HISTORY = 20         # newest finished events the panel can offer to play (Service.qml)
+MUTE_WAIT = 5.0            # seconds an alert of a camera new to the list waits for its mute
 EVENT_IMAGES = 20          # notification stills kept
 LATE_ALERT = 120_000       # ms: an event first seen after it ended still alerts if this recent
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
@@ -98,6 +100,10 @@ class Daemon:
         self.desktop = True
         self.silenced = False
         self.muted: set[str] = set()
+        self.cameras_rev = 0                  # counts camera lists sent to the panel
+        self.unconfirmed: set[str] = set()    # cameras new to the list, mutes not yet answered
+        self.unconfirmed_until = 0.0
+        self.deferred: list[syno.Event] = []  # their alerts, held meanwhile
         self.labels = {"motion": "Motion", "event": "Event"}
         self.known: dict[str, syno.Event] = {}
         self.seeded = False
@@ -123,7 +129,8 @@ class Daemon:
         return str(self.snap_dir / f"{camera_id}.jpg")
 
     def publish_cameras(self) -> None:
-        self.out("cameras", cameras=[
+        self.cameras_rev += 1
+        self.out("cameras", rev=self.cameras_rev, cameras=[
             {**c.to_json(), "snapshot": self.snapshot_path(c.id), "seq": self.seq.get(c.id, 0)}
             for c in self.cameras])
 
@@ -295,17 +302,24 @@ class Daemon:
         self.next_refresh = self.next_events = float("inf")
 
     def trim_known(self, listed: set[str]) -> None:
-        """Forgets the oldest finished events past KNOWN_EVENTS. A running recording stays
-        until its end is seen, however old (#50), and so does an event on the page just
-        read, which would otherwise come back as new on the next check; the history may
-        then stay over the limit for a while."""
-        excess = len(self.known) - KNOWN_EVENTS
-        for event_id in list(self.known):
+        """Forgets the oldest finished events past KNOWN_EVENTS of them. Running recordings
+        do not count and stay until their end is seen, however old (#50); an event on the
+        page just read stays, as it would otherwise come back as new on the next check; and
+        so do the newest PANEL_HISTORY finished ones, which the panel may still offer to play
+        (#56). The history may then stay over the limit for a while."""
+        finished = sorted((ev for ev in self.known.values() if not ev.recording),
+                          key=lambda ev: (ev.start, ev.id))
+        excess = len(finished) - KNOWN_EVENTS
+        if excess <= 0:
+            return
+        offered = {ev.id for ev in finished[-PANEL_HISTORY:]}
+        for ev in finished:                    # oldest first
             if excess <= 0:
                 break
-            if not self.known[event_id].recording and event_id not in listed:
-                del self.known[event_id]
-                excess -= 1
+            if ev.id in listed or ev.id in offered:
+                continue
+            del self.known[ev.id]
+            excess -= 1
 
     def check_older(self, session: syno.Session, missing: set[str], offset: int | None,
                     now: int) -> None:
@@ -343,6 +357,11 @@ class Daemon:
             self.emit_event(ended, "end")
 
     def alert(self, ev: syno.Event) -> None:
+        # A camera new to the list may be muted beyond the ids the panel sent before it saw
+        # that camera: hold its alert until the panel answers the new list (#56).
+        if ev.camera in self.unconfirmed and time.monotonic() < self.unconfirmed_until:
+            self.deferred.append(ev)
+            return
         if not self.desktop or self.silenced or ev.camera in self.muted:
             return
         session = self.session
@@ -383,10 +402,25 @@ class Daemon:
         muted = msg.get("muted") if isinstance(msg.get("muted"), list) else []
         self.muted = {str(m) for m in muted[:MAX_MUTED] if _CAMERA_ID.match(str(m))}
         self.log_events = msg.get("log") is True
+        # The mutes now cover the camera list the panel last saw; once that is the newest
+        # one sent, held alerts are decided with them.
+        try:
+            seen = int(msg.get("camerasRev", -1))
+        except (TypeError, ValueError):
+            seen = -1
+        if seen >= self.cameras_rev:
+            self.release_alerts()
         labels = msg.get("labels") if isinstance(msg.get("labels"), dict) else {}
         for kind in ("motion", "event"):
             if isinstance(labels.get(kind), str) and labels[kind].strip():
                 self.labels[kind] = labels[kind].strip()[:40]
+
+    def release_alerts(self) -> None:
+        """Decides the alerts held for cameras new to the list (#56)."""
+        held, self.deferred = self.deferred, []
+        self.unconfirmed = set()
+        for ev in held:
+            self.alert(ev)
 
     def refresh(self) -> None:
         if not self.session:
@@ -405,6 +439,10 @@ class Daemon:
         self.next_refresh = time.monotonic() + CAMERA_REFRESH
         self.read_home()
         if [c.to_json() for c in cams] != [c.to_json() for c in self.cameras]:
+            new = {c.id for c in cams} - {c.id for c in self.cameras}
+            if new:
+                self.unconfirmed |= new
+                self.unconfirmed_until = time.monotonic() + MUTE_WAIT
             self.cameras = cams
             self.publish_cameras()
 
@@ -893,6 +931,8 @@ class Daemon:
 
     def tick(self) -> None:
         now = time.monotonic()
+        if self.deferred and now >= self.unconfirmed_until:
+            self.release_alerts()               # an older panel never answers; alert as before
         if now >= self.next_refresh:
             self.refresh()
         if self.session and time.monotonic() >= self.next_events:
@@ -922,7 +962,8 @@ class Daemon:
             # tick only polls events while connected. An expired event deadline
             # from a disconnected session must not keep the command queue spinning.
             event_deadline = self.next_events if self.session else float("inf")
-            timeout = max(0.0, min(self.next_refresh, event_deadline) - time.monotonic())
+            held_deadline = self.unconfirmed_until if self.deferred else float("inf")
+            timeout = max(0.0, min(self.next_refresh, event_deadline, held_deadline) - time.monotonic())
             try:
                 msg = self.commands.get(timeout=min(timeout, 3600))
             except queue.Empty:

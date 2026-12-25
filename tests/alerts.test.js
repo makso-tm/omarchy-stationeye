@@ -73,4 +73,30 @@ assert.strictEqual(tip({ alerting: true }), "<alert>")
 assert.strictEqual(tip({ alerting: true, unseen: 2, eventError: "timeout" }), "<alert> · <noAlerts>")
 assert.strictEqual(tip({ online: false, alerting: true, eventError: "timeout" }), "<status>")
 
+// #56: thousands of saved mutes are deduplicated in linear time, in the same order.
+{
+  const saved = []
+  for (let i = 0; i < 3000; i++) saved.push(String(i % 2 === 0 ? i : i - 1))   // every id twice
+  const cams = [{ id: "2998" }, { id: "4" }]
+  const quadratic = (muted, cameras) => {                                     // the old way
+    const listed = {}
+    cameras.forEach((c) => { listed[String(c.id)] = true })
+    const first = [], rest = []
+    muted.forEach((m) => {
+      const id = String(m)
+      if (first.indexOf(id) >= 0 || rest.indexOf(id) >= 0) return
+      if (listed[id]) first.push(id); else rest.push(id)
+    })
+    return first.concat(rest).slice(0, 1000)
+  }
+  assert.strictEqual(JSON.stringify(Alerts.daemonMutes(saved, cams)), JSON.stringify(quadratic(saved, cams)))
+  const big = []
+  for (let i = 0; i < 200000; i++) big.push(String(i))
+  const t0 = Date.now()
+  assert.strictEqual(Alerts.daemonMutes(big, cams).length, 1000)
+  assert.ok(Date.now() - t0 < 1000, "200 000 saved ids take well under a second")
+  // Ids that look like object properties are still ids.
+  assert.strictEqual(JSON.stringify(Alerts.daemonMutes(["constructor", "toString", "7"], [])), JSON.stringify(["constructor", "toString", "7"]))
+}
+
 console.log("alerts.test.js: ok")

@@ -156,8 +156,8 @@ class Polling(unittest.TestCase):
             self.d.known[str(10_000 + i)] = syno.Event(str(10_000 + i), "7", "motion", 2000, 2001, False)
         self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[raw(2, 7, 258, True)]])
         self.assertIn("2", self.d.known)
-        self.assertEqual(len(self.d.known), daemon.KNOWN_EVENTS)
-        self.assertNotIn("10000", self.d.known)         # the oldest finished one went instead
+        # Running recordings do not count against the limit of finished ones (#56).
+        self.assertEqual(sum(1 for ev in self.d.known.values() if not ev.recording), daemon.KNOWN_EVENTS)
         finished = raw(2, 7, 258, False, start=1000, stop=1500)
         self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[finished]])
         [end] = self.ends()
@@ -177,6 +177,36 @@ class Polling(unittest.TestCase):
         self.poll(*page, older=older)
         self.assertEqual(len(self.ends("3")), 1)
         self.assertIn("3", self.d.known)
+
+    def test_finished_event_pushed_off_the_page_can_still_be_played(self):
+        # #56: with KNOWN_EVENTS running recordings tracked, a finished event pushed off the
+        # newest page by continuous recordings stays, so the panel can still play it.
+        for i in range(daemon.KNOWN_EVENTS):
+            self.d.known[str(10_000 + i)] = syno.Event(str(10_000 + i), "7", "motion", 2000, 0, True)
+        self.d.seeded = True
+        running = [raw(10_000 + i, 7, 258, True, start=2) for i in range(daemon.KNOWN_EVENTS)]
+        older = [running[n:n + daemon.OLDER_PAGE] for n in range(0, daemon.KNOWN_EVENTS, daemon.OLDER_PAGE)]
+        self.poll(raw(3, 8, 258, False, start=3000, stop=3010), *self.filler(1000, daemon.EVENT_PAGE - 1),
+                  older=older)
+        self.poll(*self.filler(2000, daemon.EVENT_PAGE), older=older)     # 3 is off the page now
+        self.assertIn("3", self.d.known)
+        with mock.patch("threading.Thread"):
+            self.d.play({"event": "3"})
+        self.assertNotIn("Unknown event", self.stream.getvalue())
+
+    def test_oldest_finished_events_are_forgotten_first_but_not_those_the_panel_offers(self):
+        for i in range(daemon.KNOWN_EVENTS + 30):
+            self.d.known[str(20_000 + i)] = syno.Event(str(20_000 + i), "7", "motion", 1000 + i, 1001 + i, False)
+        # The newest finished events by time were inserted first, as a late seed would.
+        newest = [str(30_000 + i) for i in range(daemon.PANEL_HISTORY)]
+        newest_events = {k: syno.Event(k, "8", "motion", 9000 + i, 9001 + i, False) for i, k in enumerate(newest)}
+        self.d.known = {**newest_events, **self.d.known}
+        self.d.trim_known(set())
+        finished = [k for k, ev in self.d.known.items() if not ev.recording]
+        self.assertEqual(len(finished), daemon.KNOWN_EVENTS)
+        self.assertTrue(all(k in self.d.known for k in newest))
+        self.assertNotIn("20000", self.d.known)          # the oldest by time went
+        self.assertIn(str(20_000 + daemon.KNOWN_EVENTS + 29), self.d.known)
 
     def test_certificate_change_on_an_older_page_stops_like_on_the_first(self):
         self.poll(raw(2, 7, 258, True))
@@ -226,6 +256,74 @@ class Filtering(unittest.TestCase):
         self.assertEqual(self.d.muted, set(ids[:daemon.MAX_MUTED]))
         alerts_js = (Path(__file__).parent.parent / "Alerts.js").read_text()
         self.assertIn(f"var DAEMON_MUTES = {daemon.MAX_MUTED}\n", alerts_js)
+
+
+class NewCameraMutes(unittest.TestCase):
+    """#56: a camera new to the list may be muted beyond the ids the panel sent; its alert
+    waits until the panel answers the new list."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        patcher = mock.patch.dict("os.environ", {"XDG_RUNTIME_DIR": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.stream = io.StringIO()
+        self.d = daemon.Daemon(daemon.Out(self.stream), Path(self.tmp.name) / "env")
+        self.d.session = mock.Mock()
+        self.d.session.home_mode.return_value = False
+        self.d.cameras = [syno.Camera("7", "Gate", True, True, 1)]
+        self.d.cameras_rev = 1
+        self.d.set_alerts({"muted": [str(i) for i in range(1000, 2000)], "camerasRev": 1})   # 1000 others
+        self.notified = []
+
+    def alert_started(self, ev):
+        with mock.patch("threading.Thread") as thread:
+            self.d.alert(ev)
+        if thread.called:
+            self.notified.append(ev.id)
+
+    def return_camera_9_with_motion(self):
+        self.d.session.cameras.return_value = [syno.Camera("7", "Gate", True, True, 1),
+                                               syno.Camera("9", "Shed", True, True, 1)]
+        self.d.refresh()                                     # the same loop pass ...
+        self.alert_started(syno.Event("50", "9", "motion", 1000, 0, True))   # ... as its event
+
+    def test_a_muted_returning_camera_raises_no_alert(self):
+        self.return_camera_9_with_motion()
+        self.assertEqual(self.notified, [])
+        rev = json.loads(self.stream.getvalue().splitlines()[-1])["rev"]
+        with mock.patch("threading.Thread") as thread:
+            self.d.set_alerts({"muted": ["9"] + [str(i) for i in range(1000, 1999)], "camerasRev": rev})
+        self.assertFalse(thread.called)
+        self.assertEqual(self.d.deferred, [])
+
+    def test_an_answer_for_an_older_list_does_not_release_it(self):
+        self.return_camera_9_with_motion()
+        with mock.patch("threading.Thread") as thread:
+            self.d.set_alerts({"muted": [], "camerasRev": 1})     # sent before the new list
+        self.assertFalse(thread.called)
+        self.assertEqual(len(self.d.deferred), 1)
+
+    def test_an_unmuted_camera_alerts_once_the_panel_answers(self):
+        self.return_camera_9_with_motion()
+        rev = self.d.cameras_rev
+        with mock.patch("threading.Thread") as thread:
+            self.d.set_alerts({"muted": [], "camerasRev": rev})
+        self.assertTrue(thread.called)
+
+    def test_without_an_answer_it_alerts_after_a_while(self):
+        self.return_camera_9_with_motion()
+        self.d.next_refresh = self.d.next_events = float("inf")
+        self.d.unconfirmed_until = 0                          # the wait is over
+        with mock.patch("threading.Thread") as thread:
+            self.d.tick()
+        self.assertTrue(thread.called)
+
+    def test_known_cameras_alert_at_once(self):
+        self.return_camera_9_with_motion()
+        self.alert_started(syno.Event("51", "7", "motion", 1000, 0, True))
+        self.assertEqual(self.notified, ["51"])
 
 
 class Notification(unittest.TestCase):
