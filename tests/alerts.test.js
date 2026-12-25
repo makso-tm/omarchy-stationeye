@@ -52,6 +52,12 @@ assert.strictEqual(sent.length, 65)                      // nothing saved is dro
 // A returning camera moves up and is applied again.
 const returned = Alerts.daemonMutes(Alerts.toggledMutes(absent, "7"), cams("7", "1063"))
 assert.strictEqual(list(returned.slice(0, 2)), list(["1063", "7"]))
+// At most DAEMON_MUTES go out, listed cameras first, however many are saved.
+const many = Array.from({ length: 3000 }, (_, i) => String(5000 + i))
+const capped = Alerts.daemonMutes(many.concat(["7"]), cams("7"))
+assert.strictEqual(capped.length, Alerts.DAEMON_MUTES)
+assert.strictEqual(capped[0], "7")
+assert.ok(JSON.stringify({ cmd: "alerts", muted: capped }).length < 64 * 1024)
 // Saved order within each group, numbers as strings, duplicates once.
 assert.strictEqual(list(Alerts.daemonMutes(["9", 8, "7", "8"], cams("7", 8))), list(["8", "7", "9"]))
 assert.strictEqual(list(Alerts.daemonMutes([], cams("7"))), list([]))
