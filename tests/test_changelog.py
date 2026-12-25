@@ -63,6 +63,8 @@ class FragmentTest(unittest.TestCase):
                 self.assertIn("line 4: nested bullet; write it as its own - entry", problems)
         # Wrapped text starting with 2 inside the paragraph stays valid.
         self.assertEqual(check("### Fixed\n- Waits\n  2. times longer (#28).\n"), [])
+        # A no-break space is text, not a blank: the paragraph goes on (CommonMark).
+        self.assertEqual(check("### Fixed\n- Waits\n  \u00a0\n  2. times longer (#28).\n"), [])
         # A spaces-only line between entries is fine too.
         self.assertEqual(check("### Fixed\n- One (#28).\n   \n- Two (#28).\n"), [])
 
