@@ -4,6 +4,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Alerts.js" as Alerts
+import "ShownTiles.js" as ShownTiles
 
 // The bar half of the plugin: the camera icon, and the panel it opens with a grid of
 // camera stills, the connection state, and the connect form. All state lives in
@@ -127,6 +128,30 @@ Panel {
   readonly property int gridGap: Style.space(8)
   readonly property int panelWidth: columns * Style.space(columns === 3 ? 196 : 232) + (columns - 1) * gridGap
   readonly property real tileWidth: Math.floor((column.width - (columns - 1) * gridGap) / columns)
+
+  // ------------------------------------------------------------ shown tiles
+  // The cameras whose tiles are in view, so the daemon refreshes only those (#60). Sent a
+  // moment after scrolling settles; nothing while the tiles are hidden.
+  function shownCameraIds() {
+    if (!opened || setupOpen || sections.indexOf("tiles") < 0 || !panelFlick || panelFlick.height <= 0) return []
+    var shown = ShownTiles.indices(cameras.length, columns, tileGrid.y, Math.round(tileWidth * 9 / 16),
+                                   gridGap, panelFlick.contentY, panelFlick.contentY + panelFlick.height)
+    return shown.map(function(i) { return cameras[i].id })
+  }
+  function scheduleShown() { if (opened) shownTimer.restart() }
+
+  Timer {
+    id: shownTimer
+    interval: 300
+    onTriggered: if (root.service && root.opened) root.service.setShown(root.watchKey, root.shownCameraIds())
+  }
+  Connections {
+    target: panelFlick
+    function onContentYChanged() { root.scheduleShown() }
+    function onHeightChanged() { root.scheduleShown() }
+  }
+  onColumnsChanged: scheduleShown()
+  onCamerasChanged: scheduleShown()
 
   // ------------------------------------------------------------ keyboard cursor
   readonly property var silenceOptions: [
@@ -280,13 +305,20 @@ Panel {
 
   onOpenedChanged: {
     if (service) service.setWatching(watchKey, opened)
+    scheduleShown()
     if (!opened) return
     cursorActive = false
     if (panelFlick) panelFlick.contentY = 0
     focusContent()
   }
-  onSetupOpenChanged: if (opened) focusContent()
-  onSectionsChanged: if (cursorActive) ensureCursor()
+  onSetupOpenChanged: {
+    if (opened) focusContent()
+    scheduleShown()
+  }
+  onSectionsChanged: {
+    if (cursorActive) ensureCursor()
+    scheduleShown()
+  }
   Component.onDestruction: if (service) service.setWatching(watchKey, false)
 
   BarIconButton {
@@ -556,6 +588,7 @@ Panel {
           }
 
           Grid {
+            id: tileGrid
             visible: root.sections.indexOf("tiles") >= 0
             columns: root.columns
             spacing: root.gridGap
