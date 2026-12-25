@@ -220,6 +220,12 @@ class Filtering(unittest.TestCase):
         self.assertEqual(self.d.labels["motion"], "Pohyb")
         self.assertEqual(self.d.labels["event"], "Event")
         self.assertEqual(self.d.muted, {"7", "8"})
+        # As many ids as the panel sends (Alerts.js DAEMON_MUTES), no more (#51).
+        ids = [str(i) for i in range(daemon.MAX_MUTED + 5)]
+        self.d.set_alerts({"muted": ids})
+        self.assertEqual(self.d.muted, set(ids[:daemon.MAX_MUTED]))
+        alerts_js = (Path(__file__).parent.parent / "Alerts.js").read_text()
+        self.assertIn(f"var DAEMON_MUTES = {daemon.MAX_MUTED}\n", alerts_js)
 
 
 class Notification(unittest.TestCase):

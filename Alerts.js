@@ -36,6 +36,27 @@ function toggledMutes(muted, id) {
   return list
 }
 
+// The most mutes sent to the daemon, which reads as many (MAX_MUTED in daemon.py). With
+// far more ids than cameras, a returning camera's mute is already applied (#51).
+var DAEMON_MUTES = 1000
+
+// The mute list as the daemon gets it: the listed cameras' mutes first, then the rest
+// in saved order, at most DAEMON_MUTES, so mutes of cameras no longer listed never push
+// out a listed camera's (#51) and the message stays small; nothing is dropped from the
+// saved list itself.
+function daemonMutes(muted, cameras) {
+  var listed = {}
+  for (var i = 0; i < cameras.length; i++) listed[String(cameras[i].id)] = true
+  var first = [], rest = []
+  for (var j = 0; j < muted.length; j++) {
+    var id = String(muted[j])
+    if (first.indexOf(id) >= 0 || rest.indexOf(id) >= 0) continue
+    if (listed[id]) first.push(id)
+    else rest.push(id)
+  }
+  return first.concat(rest).slice(0, DAEMON_MUTES)
+}
+
 function firstCamera(map) {
   for (var id in map) return id
   return ""

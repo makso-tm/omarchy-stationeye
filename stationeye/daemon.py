@@ -40,6 +40,7 @@ LATE_ALERT = 120_000       # ms: an event first seen after it ended still alerts
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
 SNAPSHOT_WORKERS = 3
 MAX_LINE = 64 * 1024
+MAX_MUTED = 1000           # muted camera ids read from the panel (fits well within MAX_LINE)
 _CAMERA_ID = re.compile(r"^\d{1,9}$")
 
 
@@ -369,7 +370,7 @@ class Daemon:
         self.desktop = msg.get("desktop") is not False
         self.silenced = msg.get("silenced") is True
         muted = msg.get("muted") if isinstance(msg.get("muted"), list) else []
-        self.muted = {str(m) for m in muted[:64] if _CAMERA_ID.match(str(m))}
+        self.muted = {str(m) for m in muted[:MAX_MUTED] if _CAMERA_ID.match(str(m))}
         self.log_events = msg.get("log") is True
         labels = msg.get("labels") if isinstance(msg.get("labels"), dict) else {}
         for kind in ("motion", "event"):
