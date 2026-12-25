@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from stationeye import daemon, notify, syno
+from stationeye import daemon, net, notify, syno
 
 
 def raw(event_id, camera, label, recording, start=1_000, stop=0):
@@ -146,6 +146,47 @@ class Polling(unittest.TestCase):
         self.assertEqual(len(self.ends()), 1)
         # The first check, then the newest page and OLDER_PAGES older ones.
         self.assertEqual(self.d.session.events_page.call_count, 2 + daemon.OLDER_PAGES)
+
+
+    def test_running_recording_outlives_the_history_limit(self):
+        # #50: a running recording, confirmed further back, stays tracked while newer
+        # events fill the history past KNOWN_EVENTS, and still gets its one end.
+        self.poll(raw(2, 7, 258, True))
+        for i in range(daemon.KNOWN_EVENTS):
+            self.d.known[str(10_000 + i)] = syno.Event(str(10_000 + i), "7", "motion", 2000, 2001, False)
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[raw(2, 7, 258, True)]])
+        self.assertIn("2", self.d.known)
+        self.assertEqual(len(self.d.known), daemon.KNOWN_EVENTS)
+        self.assertNotIn("10000", self.d.known)         # the oldest finished one went instead
+        finished = raw(2, 7, 258, False, start=1000, stop=1500)
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[finished]])
+        [end] = self.ends()
+        self.assertEqual(end["end"], 1_500_000)
+
+    def test_finished_event_on_the_page_is_not_trimmed_while_running_ones_fill_it(self):
+        # With KNOWN_EVENTS running recordings tracked, a new finished event on the page
+        # must not be forgotten and reported again on the next check.
+        for i in range(daemon.KNOWN_EVENTS):
+            self.d.known[str(10_000 + i)] = syno.Event(str(10_000 + i), "7", "motion", 2000, 0, True)
+        self.d.seeded = True
+        running = [raw(10_000 + i, 7, 258, True, start=2) for i in range(daemon.KNOWN_EVENTS)]
+        page = [raw(3, 8, 258, False, start=3000, stop=3010)] + running[:daemon.EVENT_PAGE - 1]
+        older = [running[daemon.EVENT_PAGE - 1:][n:n + daemon.OLDER_PAGE]
+                 for n in range(0, daemon.KNOWN_EVENTS, daemon.OLDER_PAGE)]
+        self.poll(*page, older=older)
+        self.poll(*page, older=older)
+        self.assertEqual(len(self.ends("3")), 1)
+        self.assertIn("3", self.d.known)
+
+    def test_certificate_change_on_an_older_page_stops_like_on_the_first(self):
+        self.poll(raw(2, 7, 258, True))
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=net.CertMismatch("ab" * 32))
+        self.assertIsNone(self.d.session)
+        self.assertEqual(self.d.next_events, float("inf"))
+        self.assertEqual(self.d.next_refresh, float("inf"))
+        statuses = [m for m in map(json.loads, self.stream.getvalue().splitlines()) if m["t"] == "status"]
+        self.assertEqual(statuses[-1]["state"], "cert")
+        self.assertEqual(self.ends(), [])
 
 
 class Filtering(unittest.TestCase):

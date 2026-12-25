@@ -223,9 +223,7 @@ class Daemon:
             limit = EVENT_PAGE if self.seeded else 100
             events, sent = session.events_page(limit)
         except net.CertMismatch as err:
-            self.session = None
-            self.status("cert", f"Not your NAS: {err}")
-            self.next_refresh = self.next_events = float("inf")
+            self.cert_mismatch(err)
             return
         except (net.NetError, syno.ApiError) as err:
             # Only alerts are affected: cameras, stills and live view keep the session.
@@ -275,9 +273,27 @@ class Daemon:
         if missing:
             # A short page is the whole list: nothing older to look through.
             self.check_older(session, missing, sent if sent >= limit else None, now)
-        while len(self.known) > KNOWN_EVENTS:
-            self.known.pop(next(iter(self.known)))
+        self.trim_known(listed)
         self.seeded = True
+
+    def cert_mismatch(self, err: net.CertMismatch) -> None:
+        """Another certificate than the pinned one: drop the session, stop asking, tell the panel."""
+        self.session = None
+        self.status("cert", f"Not your NAS: {err}")
+        self.next_refresh = self.next_events = float("inf")
+
+    def trim_known(self, listed: set[str]) -> None:
+        """Forgets the oldest finished events past KNOWN_EVENTS. A running recording stays
+        until its end is seen, however old (#50), and so does an event on the page just
+        read, which would otherwise come back as new on the next check; the history may
+        then stay over the limit for a while."""
+        excess = len(self.known) - KNOWN_EVENTS
+        for event_id in list(self.known):
+            if excess <= 0:
+                break
+            if not self.known[event_id].recording and event_id not in listed:
+                del self.known[event_id]
+                excess -= 1
 
     def check_older(self, session: syno.Session, missing: set[str], offset: int | None,
                     now: int) -> None:
@@ -293,6 +309,9 @@ class Daemon:
                 break
             try:
                 page, sent = session.events_page(OLDER_PAGE, offset)
+            except net.CertMismatch as err:
+                self.cert_mismatch(err)
+                return
             except (net.NetError, syno.ApiError) as err:
                 # Unknown: they stay running, and the next check asks again.
                 self.log(f"events: cannot check older recordings: {err}")
