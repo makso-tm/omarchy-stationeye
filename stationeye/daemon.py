@@ -667,10 +667,9 @@ class Daemon:
                  monitor=self.wall.monitor, cameras=self.wall.shown(), slots=self.wall.slots(),
                  message=message)
 
-    def motion_slots(self) -> list[str | None]:
-        """The slots of the motion wall: cameras with motion keep their slots, new ones
-        take free slots."""
-        options = self.wall_options
+    def motion_slots(self, options: dict) -> list[str | None]:
+        """The slots of the motion wall for `options`: cameras with motion keep their slots,
+        new ones take free slots."""
         columns, rows = options["grid"]
         online = [c.id for c in list(self.cameras) if c.online]
         # Only cameras that can show a feed compete for the slots (#70).
@@ -683,10 +682,12 @@ class Daemon:
     def change_wall(self, action: str) -> None:
         """open | motion (from the user: the wall goes to the monitor asked for), next | prev
         (pages, in place), update (new settings, in place), follow (motion, in place)."""
-        options = self.wall_options
-        columns, rows = options["grid"]
-        size = columns * rows
         with self.wall_lock:
+            # One set of settings for the whole change: a command may replace them meanwhile,
+            # and the grid and its slots must agree (#77).
+            options = self.wall_options
+            columns, rows = options["grid"]
+            size = columns * rows
             if self.stopping:
                 return
             session = self.session
@@ -706,7 +707,7 @@ class Daemon:
                 if not session:
                     raise RuntimeError("Not connected")
                 if action == "motion":
-                    slots = self.motion_slots()
+                    slots = self.motion_slots(options)
                     self.wall.show(session, [by_id.get(c) if c else None for c in slots], (columns, rows),
                                    options["names"], "motion", options["waiting"], relocate)
                 else:
@@ -746,7 +747,7 @@ class Daemon:
         motion. Skipped while the wall is being changed; the next check catches up."""
         if self.wall.mode != "motion" or not self.session or not self.wall.is_open():
             return
-        if self.motion_slots() == self.wall.slots() or self.wall_lock.locked():
+        if self.motion_slots(self.wall_options) == self.wall.slots() or self.wall_lock.locked():
             return
         threading.Thread(target=self.change_wall, args=("follow",), daemon=True).start()
 
@@ -981,8 +982,10 @@ class Daemon:
 
     def stop_on_signal(self, signum, frame) -> None:
         """The shell stops the daemon with a signal when it restarts or the plugin is
-        disabled: leave the loop, so the wall's windows are closed like on end of input (#72)."""
-        self.commands.put(None)
+        disabled: leave the loop, so the wall's windows are closed like on end of input (#72).
+        The handler runs on the main thread, which may hold the queue's lock inside get():
+        another thread puts the stop there, so the handler never waits for that lock (#78)."""
+        threading.Thread(target=self.commands.put, args=(None,), daemon=True).start()
 
     def run(self) -> int:
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

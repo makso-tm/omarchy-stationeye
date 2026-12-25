@@ -332,6 +332,7 @@ Item {
     if (screenName) monitors.push(String(screenName))
     wallError = ""
     if (action !== "close" && action !== "update") wallBusy = true
+    if (action !== "close") _wallSentKey = _wallSettingsKey
     var sent = send({ cmd: "wall", action: action, grid: wallGrid, monitors: monitors,
                       linger: wallLinger, waiting: strings.t("wall.waiting") })
     if (!sent) wallBusy = false
@@ -340,6 +341,7 @@ Item {
   function openWall(screenName) { return wallCommand("open", screenName) }
   // An open wall takes new settings in place (#75).
   readonly property string _wallSettingsKey: wallGrid.join("x") + "/" + wallLinger
+  property string _wallSentKey: ""      // the settings the last wall command carried
   on_WallSettingsKeyChanged: if (wallOpen) wallCommand("update", "")
   function openMotionWall(screenName) { return wallCommand("motion", screenName) }
   function closeWall() { return wallCommand("close", "") }
@@ -510,6 +512,9 @@ Item {
       wallPage = Math.max(0, Math.round(Number(msg.page) || 0))
       wallPages = Math.max(1, Math.round(Number(msg.pages) || 1))
       wallError = typeof msg.message === "string" ? msg.message.slice(0, 300) : ""
+      // Settings changed while the wall was opening went out with nothing to apply them
+      // to: send them once now (#79).
+      if (wallOpen && _wallSentKey !== _wallSettingsKey) wallCommand("update", "")
       break
     case "play":
       var pid = /^\d{1,12}$/.test(String(msg.id || "")) ? String(msg.id) : ""

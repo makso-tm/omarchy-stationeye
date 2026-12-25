@@ -190,7 +190,54 @@ class MotionSlotsInTheDaemon(unittest.TestCase):
             d.wall_options = {"grid": (1, 1), "names": [], "linger": 30.0, "waiting": ""}
             d.known = {"a": ev(7, 100), "b": ev(8, 200)}           # 8 moved last, but is offline
             with mock.patch.object(daemon.time, "time", lambda: 300):
-                self.assertEqual(d.motion_slots(), ["7"])
+                self.assertEqual(d.motion_slots(d.wall_options), ["7"])
+
+
+class DaemonRaces(unittest.TestCase):
+    def setUp(self):
+        import io
+        import os
+        import tempfile
+        from pathlib import Path
+        from stationeye import daemon
+        self.daemon_module = daemon
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.d = daemon.Daemon(daemon.Out(io.StringIO()), Path(tmp.name) / "env")
+
+    def test_a_change_uses_one_set_of_settings(self):
+        """#77: settings replaced while a change waits for the wall are read once, under
+        the lock, so the grid and its slots agree."""
+        import threading
+        d = self.d
+        d.session = mock.Mock()
+        d.cameras = [syno.Camera(str(i), f"C{i}", True, True, 1) for i in range(1, 5)]
+        d.wall_options = {"grid": (2, 2), "names": [], "linger": 30.0, "waiting": ""}
+        shows = []
+        d.wall = mock.Mock(is_open=lambda: True, mode="motion", grid=(2, 2), slots=lambda: [None] * 4,
+                           generation=1, page=0, pages=1, monitor="DP-1", shown=lambda: [])
+        d.wall.show = lambda session, slots, grid, *a, **k: shows.append((len(slots), grid))
+        d.wall_lock.acquire()
+        worker = threading.Thread(target=d.change_wall, args=("motion",))
+        worker.start()
+        d.wall_options = {"grid": (1, 1), "names": [], "linger": 30.0, "waiting": ""}   # meanwhile
+        d.wall_lock.release()
+        worker.join(5)
+        self.assertEqual(shows, [(1, (1, 1))])
+
+    def test_a_signal_never_waits_for_the_command_queue(self):
+        """#78: the handler runs on the main thread, which may hold the queue's lock."""
+        import threading
+        import time
+        q = self.d.commands
+        with q.mutex:                                   # as inside get()
+            started = time.monotonic()
+            self.d.stop_on_signal(15, None)
+            self.assertLess(time.monotonic() - started, 1)
+        self.assertIsNone(q.get(timeout=5))
 
 
 class FakePlayer:
@@ -253,6 +300,15 @@ class StaysPut(unittest.TestCase):
         self.assertEqual((self.wall.monitor, self.wall.workspace), ("DP-1", 7))
         self.assertEqual(len(self.placed), 4)                   # the kept windows move too
         self.assertTrue(all(ws == 7 and x >= 1920 for _, ws, x in self.placed))
+
+    def test_slots_that_do_not_fit_the_grid_start_nothing(self):
+        """#77: a mismatch is refused before any player starts."""
+        started = []
+        with mock.patch.object(wall.live, "open_player", lambda *a, **k: started.append(1) or FakePlayer()):
+            with self.assertRaises(RuntimeError):
+                self.wall.show(None, [self.cams[0]] * 4, (1, 1), [], "motion", "w")
+        self.assertEqual(started, [])
+        self.assertFalse(self.wall.is_open())
 
     def test_an_update_fails_when_the_walls_monitor_is_gone(self):
         self.wall.show(None, [self.cams[0], None, None, None], (2, 2), ["DP-1"], "motion", "w")
