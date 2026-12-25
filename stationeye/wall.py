@@ -146,17 +146,32 @@ class Wall:
         self.page = 0
         self.pages = 1
         self.monitor = ""
+        self.workspace = None   # the workspace the wall's windows are on
         self.generation = 0     # counts openings and closings, for whoever watches the wall
 
     def show(self, session: syno.Session, slots: list[syno.Camera | None], grid: tuple[int, int],
-             names: list[str], mode: str, waiting: str = "") -> None:
+             names: list[str], mode: str, waiting: str = "", relocate: bool = True) -> None:
         """Makes the wall show `slots` (columns x rows of them, a camera or None for an
-        empty slot, which gets a placeholder saying `waiting`) on the first connected
-        monitor of `names`. Starts only the windows it lacks and stops those no longer
-        wanted. Raises RuntimeError (or the NAS's error) before changing anything."""
-        screen = monitor_area(monitors(), names)
-        if screen is None:
-            raise RuntimeError("no monitor found")
+        empty slot, which gets a placeholder saying `waiting`). Starts only the windows it
+        lacks and stops those no longer wanted. Raises RuntimeError (or the NAS's error)
+        before changing anything.
+
+        `relocate`: put the wall on the first connected monitor of `names` (else the
+        focused one) and its active workspace, moving the windows it keeps there too. Without
+        it the wall stays where it is, whatever monitor or workspace has the focus now (#71)."""
+        with self._lock:
+            was_open = self._any_alive()
+            target = (self.monitor, self.workspace)
+        if was_open and not relocate:
+            screen = monitor_area(monitors(), [target[0]])
+            if screen is None or screen["name"] != target[0]:
+                raise RuntimeError("the wall's monitor is gone")
+            screen["workspace"] = target[1]
+        else:
+            screen = monitor_area(monitors(), names)
+            if screen is None:
+                raise RuntimeError("no monitor found")
+        moved = was_open and (screen["name"], screen["workspace"]) != target
         ids = [c.id if c else None for c in slots]
         with self._lock:
             was_open = self._any_alive()
@@ -188,14 +203,14 @@ class Wall:
             previous = (self._windows if not same_layout else
                         [w for i, w in enumerate(old_windows) if not keep[i]])
             self._slots, self._windows, self._dismissed = ids, windows, dismissed
-            self.grid, self.mode, self.monitor = grid, mode, screen["name"]
+            self.grid, self.mode, self.monitor, self.workspace = grid, mode, screen["name"], screen["workspace"]
             if not was_open:
                 self.generation += 1
         rects = cells(grid[0], grid[1], screen["area"], title_bar())
         # New windows first, then the old ones go, so a slot is never left bare for long.
         for i, process in started.items():
             threading.Thread(target=place, args=(process.pid, screen["workspace"], rects[i]), daemon=True).start()
-        if not same_layout:
+        if not same_layout or moved:
             for i, process in enumerate(windows):
                 if process is not None and i not in started:
                     threading.Thread(target=place, args=(process.pid, screen["workspace"], rects[i]),

@@ -185,7 +185,8 @@ Panel {
     if (actionLabel !== "") list.push("action")
     if (online && homeAvailable) list.push("home")
     if (online) list.push("silence")
-    if (online && onlineCount > 0) list.push("wall")
+    // An open wall can always be closed from here, also while the NAS is away (#74).
+    if ((online && onlineCount > 0) || wallOpen) list.push("wall")
     if (online && cameras.length > 0) list.push("tiles")
     if (recent.length > 0) list.push("events")
     if (status !== "starting") list.push("settings")
@@ -202,13 +203,14 @@ Panel {
   readonly property bool wallOpen: service ? service.wallOpen : false
   readonly property bool motionWall: wallOpen && service !== null && service.wallMode === "motion"
   readonly property var wallActions: !wallOpen ? ["open", "motion"]
-    : (!motionWall && service && service.wallPages > 1 ? ["prev", "next", "close"] : ["close"])
+    : (online && !motionWall && service && service.wallPages > 1 ? ["prev", "next", "close"] : ["close"])
   readonly property string screenName: panel.screen ? String(panel.screen.name || "") : ""
 
   // Opening or paging closes the panel so the wall shows.
   function runWall(action) {
-    if (!service || !online) return
+    if (!service) return
     if (action === "close") { service.closeWall(); return }
+    if (!online) return
     close()
     if (action === "open") service.openWall(screenName)
     else if (action === "motion") service.openMotionWall(screenName)

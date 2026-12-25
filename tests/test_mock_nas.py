@@ -380,6 +380,30 @@ class Daemon(unittest.TestCase):
         self.assertTrue(any(a.startswith("av://lavfi:") for a in runs[6]["argv"]))   # slot 0 waits again
         self.assertEqual(len(runs), 7, "the other slots keep their windows")
 
+    def test_stopping_the_daemon_with_a_signal_closes_the_wall(self):
+        """#72: the shell stops the daemon with SIGTERM; no wall window may outlive it."""
+        self.env["STUB_MPV_STAY"] = "1"
+        self.online()
+        self.expect(lambda m: m["t"] == "cameras", what="cameras")
+        self.send(cmd="wall", action="open", grid=[2, 2], monitors=[])
+        self.assertTrue(self.expect(lambda m: m["t"] == "wall", what="wall")["open"])
+        self.player_runs(4)
+        pids = self.pids()
+        self.proc.send_signal(signal.SIGTERM)
+        self.assertEqual(self.proc.wait(10), 0)
+        self.wait_for(lambda: not any(_alive(pid) for pid in pids), what="players stopped")
+
+    def test_new_settings_change_the_open_wall_in_place(self):
+        """#75: a new grid or linger reaches the open wall without the user reopening it."""
+        self.env["STUB_MPV_STAY"] = "1"
+        self.online()
+        self.expect(lambda m: m["t"] == "cameras", what="cameras")
+        self.send(cmd="wall", action="motion", grid=[2, 2], monitors=[], linger=30, waiting="W")
+        self.assertEqual(self.expect(lambda m: m["t"] == "wall", what="motion wall")["slots"], [None] * 4)
+        self.send(cmd="wall", action="update", grid=[1, 1], monitors=["ignored"], linger=0, waiting="W")
+        shown = self.expect(lambda m: m["t"] == "wall", what="updated wall")
+        self.assertEqual((shown["mode"], shown["slots"], shown["monitor"]), ("motion", [None], "DP-1"))
+
     def test_camera_wall_reports_closed_when_its_windows_are(self):
         self.env["STUB_MPV_STAY"] = "1"
         self.online()

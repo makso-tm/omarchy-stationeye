@@ -1,6 +1,7 @@
 """The camera wall's geometry (#61): grid shape, cells and the monitor's usable area."""
 
 import unittest
+from unittest import mock
 
 from stationeye import syno, wall
 
@@ -173,6 +174,91 @@ class Placeholder(unittest.TestCase):
         self.assertEqual(url.count("'"), 2)
         self.assertNotIn("drawtext", wall.placeholder_url("::"))      # nothing left to say
         self.assertNotIn("drawtext", wall.placeholder_url(""))
+
+
+class MotionSlotsInTheDaemon(unittest.TestCase):
+    def test_offline_cameras_do_not_take_slots(self):
+        """#70: a camera that cannot show a feed does not push out one that can."""
+        import io
+        import os
+        import tempfile
+        from pathlib import Path
+        from stationeye import daemon
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+            d = daemon.Daemon(daemon.Out(io.StringIO()), Path(tmp) / "env")
+            d.cameras = [syno.Camera("7", "Gate", True, True, 1), syno.Camera("8", "Shed", True, False, 1)]
+            d.wall_options = {"grid": (1, 1), "names": [], "linger": 30.0, "waiting": ""}
+            d.known = {"a": ev(7, 100), "b": ev(8, 200)}           # 8 moved last, but is offline
+            with mock.patch.object(daemon.time, "time", lambda: 300):
+                self.assertEqual(d.motion_slots(), ["7"])
+
+
+class FakePlayer:
+    _next = 1000
+
+    def __init__(self, *args, **kwargs):
+        FakePlayer._next += 1
+        self.pid = FakePlayer._next
+        self.stopped = False
+
+    def poll(self):
+        return 0 if self.stopped else None
+
+    def terminate(self):
+        self.stopped = True
+
+
+class StaysPut(unittest.TestCase):
+    """#71: updates of an open wall keep its monitor and workspace; only the user's own
+    open command moves it, together with the windows it keeps."""
+
+    def setUp(self):
+        self.screens = [monitor("eDP-1", focused=True, workspace=1), monitor("DP-1", x=1920, workspace=5)]
+        self.placed = []
+        patches = [
+            mock.patch.object(wall, "monitors", lambda: self.screens),
+            mock.patch.object(wall, "title_bar", lambda: 0),
+            mock.patch.object(wall.live, "stream_url", lambda session, cam: "rtsp://x"),
+            mock.patch.object(wall.live, "open_player", FakePlayer),
+            mock.patch.object(wall, "start_placeholder", FakePlayer),
+            mock.patch.object(wall, "place", lambda pid, workspace, rect: self.placed.append((pid, workspace, rect[0]))),
+            mock.patch.object(wall.threading, "Thread",
+                              lambda target, args, daemon: mock.Mock(start=lambda: target(*args))),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.wall = wall.Wall()
+        self.cams = [syno.Camera(str(i), f"C{i}", True, True, 1) for i in range(1, 5)]
+
+    def focus(self, name, workspace):
+        for m in self.screens:
+            m["focused"] = m["name"] == name
+            m["activeWorkspace"] = {"id": workspace}
+
+    def test_an_update_stays_where_the_wall_is(self):
+        self.wall.show(None, [self.cams[0], None, None, None], (2, 2), [], "motion", "w")
+        self.assertEqual((self.wall.monitor, self.wall.workspace), ("eDP-1", 1))
+        self.focus("DP-1", 7)                                   # the user moved on
+        self.placed.clear()
+        self.wall.show(None, [self.cams[0], self.cams[1], None, None], (2, 2), [], "motion", "w", relocate=False)
+        self.assertEqual((self.wall.monitor, self.wall.workspace), ("eDP-1", 1))
+        self.assertEqual([(ws, x < 1920) for _, ws, x in self.placed], [(1, True)])   # only the new one
+
+    def test_the_users_open_moves_every_window(self):
+        self.wall.show(None, [self.cams[0], None, None, None], (2, 2), [], "motion", "w")
+        self.focus("DP-1", 7)
+        self.placed.clear()
+        self.wall.show(None, [self.cams[0], None, None, None], (2, 2), [], "motion", "w", relocate=True)
+        self.assertEqual((self.wall.monitor, self.wall.workspace), ("DP-1", 7))
+        self.assertEqual(len(self.placed), 4)                   # the kept windows move too
+        self.assertTrue(all(ws == 7 and x >= 1920 for _, ws, x in self.placed))
+
+    def test_an_update_fails_when_the_walls_monitor_is_gone(self):
+        self.wall.show(None, [self.cams[0], None, None, None], (2, 2), ["DP-1"], "motion", "w")
+        self.screens.pop()
+        with self.assertRaises(RuntimeError):
+            self.wall.show(None, [None] * 4, (2, 2), [], "motion", "w", relocate=False)
 
 
 if __name__ == "__main__":
