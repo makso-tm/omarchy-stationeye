@@ -53,6 +53,21 @@ class FragmentTest(unittest.TestCase):
         # Wrapped text that merely starts with a hyphenated word or number still works.
         self.assertEqual(check("### Fixed\n- A long entry about\n  -rf flags and\n  2.5 seconds (#28).\n"), [])
 
+    def test_whitespace_only_line_is_blank(self):
+        # #52: a line of spaces or tabs separates like an empty one, so "2." after it is a
+        # nested list and cannot supply the parent's reference.
+        for blank in ("", "   ", "\t", " \t "):
+            with self.subTest(blank=repr(blank)):
+                problems = check(f"### Fixed\n- No reference\n{blank}\n  2. Nested (#28).\n")
+                self.assertIn("line 2: the entry does not end with its issue, as (#28)", problems)
+                self.assertIn("line 4: nested bullet; write it as its own - entry", problems)
+        # Wrapped text starting with 2 inside the paragraph stays valid.
+        self.assertEqual(check("### Fixed\n- Waits\n  2. times longer (#28).\n"), [])
+        # A no-break space is text, not a blank: the paragraph goes on (CommonMark).
+        self.assertEqual(check("### Fixed\n- Waits\n  \u00a0\n  2. times longer (#28).\n"), [])
+        # A spaces-only line between entries is fine too.
+        self.assertEqual(check("### Fixed\n- One (#28).\n   \n- Two (#28).\n"), [])
+
     def test_wrapped_text_starting_with_a_number_is_no_list(self):
         # #42: only 1 starts a list inside wrapped text, as in CommonMark.
         self.assertEqual(check("### Fixed\n- Corrected dates after December\n"
