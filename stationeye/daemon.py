@@ -45,6 +45,7 @@ EVENT_IMAGES = 20          # notification stills kept
 LATE_ALERT = 120_000       # ms: an event first seen after it ended still alerts if this recent
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
 SNAPSHOT_WORKERS = 3
+LOGOUT_WAIT = 3.0           # seconds a daemon stopped by a signal gives the logout (#94)
 WALL_STOP_WAIT = 10.0       # seconds a stopping daemon waits for a wall change in flight
 WALL_POLL = 1.0             # seconds between checks whether the wall's windows are still open
 MAX_LINE = 64 * 1024
@@ -1008,8 +1009,8 @@ class Daemon:
 
     def stopper(self, read_end: int) -> None:
         """Waits for a stop asked by a signal; then stops every wall player, also those of a
-        change still under way (#90), tries to log out within the session's short logout
-        timeout, and ends the process. The main thread may sit in a NAS request for seconds
+        change still under way (#90), gives the logout at most LOGOUT_WAIT seconds (#94),
+        and ends the process. The main thread may sit in a NAS request for seconds
         and is not waited for."""
         try:
             os.read(read_end, 1)
@@ -1021,7 +1022,10 @@ class Daemon:
             self.wall.shutdown()
             session = self.session
             if session:
-                session.logout()
+                # A fixed deadline for the whole logout, however the NAS answers (#94).
+                out = threading.Thread(target=session.logout, daemon=True)
+                out.start()
+                out.join(LOGOUT_WAIT)
         except Exception:
             pass
         finally:
