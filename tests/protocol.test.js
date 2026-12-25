@@ -131,4 +131,39 @@ assert.strictEqual(p.ipc("reload"), "ok")
 assert.strictEqual(Protocol.commandResult(false, false), "not sent")
 assert.strictEqual(Protocol.commandResult(undefined, false), "not sent")
 
+// live and playLatest look up a camera or an event first. An incompatible daemon has sent
+// neither, so the restart comes before "unknown camera" or "no events", as in Service.qml.
+{
+  const q = panel()
+  q.cameras = []
+  q.history = []
+  q.live = (camera) => {
+    const blocked = Protocol.ipcBlocked(q.mismatch)
+    if (blocked !== "") return blocked
+    const c = q.cameras.find((x) => x.name === camera)
+    if (!c) return "unknown camera: " + camera
+    return Protocol.commandResult(q.send({ cmd: "live" }), q.mismatch)
+  }
+  q.playLatest = () => {
+    const blocked = Protocol.ipcBlocked(q.mismatch)
+    if (blocked !== "") return blocked
+    if (q.history.length === 0) return "no events"
+    return Protocol.commandResult(q.send({ cmd: "play" }), q.mismatch)
+  }
+  q.line({ t: "hello", protocol: 4 })
+  assert.strictEqual(q.live("Porch"), "outdated: restart needed")
+  assert.strictEqual(q.playLatest(), "outdated: restart needed")
+  assert.deepStrictEqual(q.sent, [])
+  // After a compatible hello the lookups answer as before.
+  q.line({ t: "hello", protocol: PANEL })
+  assert.strictEqual(q.live("Porch"), "unknown camera: Porch")
+  assert.strictEqual(q.playLatest(), "no events")
+  q.cameras = [{ name: "Porch" }]
+  q.history = [{ id: "7" }]
+  assert.strictEqual(q.live("Porch"), "ok")
+  assert.strictEqual(q.playLatest(), "ok")
+}
+assert.strictEqual(Protocol.ipcBlocked(true), "outdated: restart needed")
+assert.strictEqual(Protocol.ipcBlocked(false), "")
+
 console.log("protocol: ok")

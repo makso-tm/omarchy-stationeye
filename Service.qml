@@ -577,6 +577,8 @@ Item {
       else root.shell.summon(root.pluginId, "{}")
     }
     function live(camera: string): string {
+      var blocked = Protocol.ipcBlocked(root._protocolMismatch)
+      if (blocked !== "") return blocked
       var c = root.findCamera(camera)
       if (!c) return "unknown camera: " + camera
       return root.ipcResult(root.openLive(c.id))
@@ -585,6 +587,8 @@ Item {
     function latest(): string { return root.ipcResult(root.openLatest()) }
     function play(event: string): string { return root.ipcResult(root.play(event)) }
     function playLatest(): string {
+      var blocked = Protocol.ipcBlocked(root._protocolMismatch)
+      if (blocked !== "") return blocked
       if (root.history.length === 0) return "no events"
       return root.ipcResult(root.play(root.history[0].id))
     }

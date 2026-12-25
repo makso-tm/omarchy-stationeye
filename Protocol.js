@@ -35,6 +35,13 @@ function startState(mismatch) {
   return mismatch === true ? "outdated" : "starting"
 }
 
+// What an IPC command reports before looking anything up: an incompatible daemon has
+// sent no cameras or events, so "unknown camera" or "no events" would hide the restart
+// it needs. Empty when the command can go ahead.
+function ipcBlocked(mismatch) {
+  return mismatch === true ? "outdated: restart needed" : ""
+}
+
 // What an IPC command that asks the daemon for something reports: "ok" when the
 // command went out, otherwise why not, so a script can ask for a restart.
 function commandResult(sent, mismatch) {
