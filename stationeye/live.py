@@ -50,8 +50,8 @@ def stream_url(session: syno.Session, camera: syno.Camera) -> str:
     return url
 
 
-def player_argv(title: str) -> list[str]:
-    return [*PLAYER, f"--title={title}", f"--force-media-title={title}", "--playlist=-"]
+def player_argv(title: str, extra: tuple[str, ...] = ()) -> list[str]:
+    return [*PLAYER, *extra, f"--title={title}", f"--force-media-title={title}", "--playlist=-"]
 
 
 def _hyprctl(*args: str) -> str:
@@ -68,6 +68,13 @@ def _has_window(pid: int) -> bool:
     except ValueError:
         return False
     return any(isinstance(c, dict) and c.get("pid") == pid for c in clients)
+
+
+def dispatch(lua: str, *classic: str) -> bool:
+    """Runs a Hyprland dispatcher: the Lua form (0.55+), else the classic one."""
+    if _hyprctl("dispatch", lua) == "ok":
+        return True
+    return bool(classic) and _hyprctl("dispatch", *classic) == "ok"
 
 
 def focus(pid: int) -> None:
@@ -125,10 +132,10 @@ class Players:
         focus_when_mapped(process.pid)
 
 
-def open_player(url: str, title: str) -> subprocess.Popen:
+def open_player(url: str, title: str, extra: tuple[str, ...] = ()) -> subprocess.Popen:
     try:
         process = subprocess.Popen(
-            player_argv(title), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            player_argv(title, extra), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as err:
         raise RuntimeError(f"cannot start mpv: {err.strerror or err}") from None

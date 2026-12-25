@@ -31,7 +31,9 @@
       "recentEvents": 5,
       "muted": [],
       "homeModeSilences": true,
-      "eventLog": false
+      "eventLog": false,
+      "wallPerPage": 4,
+      "wallMonitor": ""
     },
     "schema": [
       {
@@ -74,6 +76,23 @@
         "label": "Event log",
         "description": "Append each event to ~/.local/state/stationeye/events.jsonl (JSON Lines).",
         "defaultValue": false
+      },
+      {
+        "key": "wallPerPage",
+        "type": "integer",
+        "label": "Camera wall feeds per page",
+        "description": "How many live feeds the camera wall shows at once. Each comes at Surveillance Station's live view stream, often 4K, so more than 4 needs a lower stream there.",
+        "min": 1,
+        "max": 16,
+        "step": 1,
+        "defaultValue": 4
+      },
+      {
+        "key": "wallMonitor",
+        "type": "string",
+        "label": "Camera wall monitor",
+        "description": "Optional. A monitor name such as DP-1 to show the camera wall on whenever it is connected; empty uses the monitor of the bar that opened it.",
+        "defaultValue": ""
       }
     ]
   },

@@ -16,7 +16,7 @@ Item {
   property var manifest: null
 
   readonly property string pluginId: "io.github.makso-tm.stationeye"
-  readonly property int protocol: 5
+  readonly property int protocol: 6
   readonly property string home: Quickshell.env("HOME")
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
   readonly property string program: pluginDir + "/bin/stationeye"
@@ -51,6 +51,9 @@ Item {
   readonly property bool homeSilences: settings.homeModeSilences !== false
   readonly property bool homeQuiet: homeAvailable && homeOn && homeSilences
   readonly property bool eventLog: settings.eventLog === true
+  // The camera wall (#61): feeds per page, and a monitor to pin it to.
+  readonly property int wallPerPage: Math.max(1, Math.min(16, Math.round(Number(settings.wallPerPage) || 4)))
+  readonly property string wallMonitor: typeof settings.wallMonitor === "string" ? settings.wallMonitor.trim() : ""
 
   readonly property bool quiet: silenced || dnd || homeQuiet
 
@@ -262,6 +265,31 @@ Item {
     if (watching !== was) pushWatch()
   }
 
+  // ------------------------------------------------------------ camera wall
+  // What the daemon last said about the wall of live feeds.
+  property bool wallOpen: false
+  property bool wallBusy: false
+  property int wallPage: 0
+  property int wallPages: 1
+  property string wallError: ""
+
+  // `screenName` is the monitor of the bar whose panel asked; a pinned monitor that is
+  // connected wins, else that one, else the daemon takes the focused monitor.
+  function wallCommand(action, screenName) {
+    var monitors = []
+    if (wallMonitor !== "") monitors.push(wallMonitor)
+    if (screenName) monitors.push(String(screenName))
+    wallError = ""
+    if (action !== "close") wallBusy = true
+    var sent = send({ cmd: "wall", action: action, perPage: wallPerPage, monitors: monitors })
+    if (!sent) wallBusy = false
+    return sent
+  }
+  function openWall(screenName) { return wallCommand("open", screenName) }
+  function closeWall() { return wallCommand("close", "") }
+  function toggleWall(screenName) { return wallOpen ? closeWall() : openWall(screenName) }
+  function stepWall(delta, screenName) { return wallCommand(delta < 0 ? "prev" : "next", screenName) }
+
   function openLive(id) {
     if (!id) return false
     liveError = ""
@@ -367,6 +395,8 @@ Item {
         return
       }
       if (status === "outdated") setState("starting", "")   // until its first status
+      wallOpen = false     // a new daemon has no wall; the old one closed its own
+      wallBusy = false
       pushAlerts()
       if (watching) pushWatch()
       if (SetupLoad.needsReload(setupOpen, setupLoadPending)) setupStep("load", {})
@@ -412,6 +442,13 @@ Item {
       break
     case "live":
       liveError = msg.ok ? "" : String(msg.message || "")
+      break
+    case "wall":
+      wallBusy = false
+      wallOpen = msg.open === true
+      wallPage = Math.max(0, Math.round(Number(msg.page) || 0))
+      wallPages = Math.max(1, Math.round(Number(msg.pages) || 1))
+      wallError = typeof msg.message === "string" ? msg.message.slice(0, 300) : ""
       break
     case "play":
       var pid = /^\d{1,12}$/.test(String(msg.id || "")) ? String(msg.id) : ""
@@ -488,6 +525,8 @@ Item {
     loading = ({})
     homeAvailable = false
     homeBusy = false
+    wallOpen = false
+    wallBusy = false
     if (_stopping) return
     if (_restartPending) {
       _restartPending = false
@@ -588,6 +627,23 @@ Item {
       if (!c) return "unknown camera: " + camera
       return root.ipcResult(root.openLive(c.id))
     }
+    // open | close | toggle (the default) | next | prev | status
+    function wall(action: string): string {
+      var blocked = Protocol.ipcBlocked(root._protocolMismatch)
+      if (blocked !== "") return blocked
+      if (action === "status") return root.wallOpen ? "page " + (root.wallPage + 1) + "/" + root.wallPages : "closed"
+      if (action === "open") return root.ipcResult(root.openWall(""))
+      if (action === "close") return root.ipcResult(root.closeWall())
+      if (action === "next" || action === "prev") {
+        if (!root.wallOpen) return "closed"
+        return root.ipcResult(root.stepWall(action === "prev" ? -1 : 1, ""))
+      }
+      if (action === "toggle" || action === "") return root.ipcResult(root.toggleWall(""))
+      return "unknown action: " + action
+    }
+    // For key bindings, which call without arguments.
+    function toggleWall(): string { return wall("toggle") }
+    function nextWallPage(): string { return wall("next") }
     function reload(): string { return root.ipcResult(root.reload()) }
     function latest(): string { return root.ipcResult(root.openLatest()) }
     function play(event: string): string { return root.ipcResult(root.play(event)) }

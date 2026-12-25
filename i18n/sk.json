@@ -80,5 +80,11 @@
   "events.loadingPercent": "načítava sa %1 %",
   "events.unavailable": "Upozornenia na pohyb neprichádzajú: %1",
   "tooltip.noAlerts": "bez upozornení na pohyb",
-  "setup.loading": "Načítavajú sa uložené nastavenia…"
+  "setup.loading": "Načítavajú sa uložené nastavenia…",
+  "wall": "STENA KAMIER",
+  "wall.page": "STENA KAMIER · STRANA %1 Z %2",
+  "wall.open": "Otvoriť stenu",
+  "wall.prev": "Predošlá",
+  "wall.next": "Ďalšia",
+  "wall.close": "Zavrieť stenu"
 }
