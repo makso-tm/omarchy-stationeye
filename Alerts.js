@@ -20,6 +20,22 @@ function alertingCameras(active, muted) {
   return map
 }
 
+// The saved mute list after muting or unmuting one camera. Every other saved id stays,
+// also for a camera the NAS does not list right now, so it is still muted when it
+// returns (#46).
+function toggledMutes(muted, id) {
+  var key = String(id)
+  var list = []
+  var was = false
+  for (var i = 0; i < muted.length; i++) {
+    var m = String(muted[i])
+    if (m === key) was = true
+    else if (list.indexOf(m) < 0) list.push(m)
+  }
+  if (!was) list.push(key)
+  return list
+}
+
 function firstCamera(map) {
   for (var id in map) return id
   return ""
