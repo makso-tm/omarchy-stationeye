@@ -197,8 +197,9 @@ Panel {
 
   // ------------------------------------------------------------ camera wall
   readonly property bool wallOpen: service ? service.wallOpen : false
-  readonly property var wallActions: !wallOpen ? ["open"]
-    : (service && service.wallPages > 1 ? ["prev", "next", "close"] : ["close"])
+  readonly property bool motionWall: wallOpen && service !== null && service.wallMode === "motion"
+  readonly property var wallActions: !wallOpen ? ["open", "motion"]
+    : (!motionWall && service && service.wallPages > 1 ? ["prev", "next", "close"] : ["close"])
   readonly property string screenName: panel.screen ? String(panel.screen.name || "") : ""
 
   // Opening or paging closes the panel so the wall shows.
@@ -207,6 +208,7 @@ Panel {
     if (action === "close") { service.closeWall(); return }
     close()
     if (action === "open") service.openWall(screenName)
+    else if (action === "motion") service.openMotionWall(screenName)
     else service.stepWall(action === "prev" ? -1 : 1, screenName)
   }
 
@@ -630,7 +632,8 @@ Panel {
             spacing: Style.spacing.lg
 
             PanelSectionHeader {
-              text: root.wallOpen && root.service
+              text: root.motionWall ? strings.t("wall.motionOpen")
+                : root.wallOpen && root.service
                 ? strings.t("wall.page").arg(root.service.wallPage + 1).arg(root.service.wallPages)
                 : strings.t("wall")
               foreground: root.foreground

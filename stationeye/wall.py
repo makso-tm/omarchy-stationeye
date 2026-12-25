@@ -1,17 +1,20 @@
-"""A wall of live feeds: one mpv window per camera, floating and placed as a grid on one
-monitor (#61).
+"""A wall of live feeds: a fixed grid of mpv windows, columns x rows, on one monitor
+(#61, #62).
 
-Every feed is an ordinary live player (live.open_player: the RTSP address goes to mpv on
-stdin), started with hardware decoding and without sound. The plugin places the windows
-itself from the monitor's geometry, so the wall looks the same whatever layout the user's
-Hyprland uses. Surveillance Station hands out no lower live stream (#58), so pages hold
-few feeds by default.
+Every slot of the grid holds one window: a camera's live feed (live.open_player: the RTSP
+address goes to mpv on stdin, with hardware or cheaper decoding and without sound), or a
+dark placeholder when the slot is empty. A camera keeps its slot while it stays on the
+wall, so feeds do not jump around as others come and go. The plugin floats and places the
+windows itself from the monitor's geometry, so the wall looks the same whatever layout
+the user's Hyprland uses. Surveillance Station hands out no lower live stream (#58), so
+the default grid is 2 x 2.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import threading
 import time
@@ -19,52 +22,50 @@ import time
 from . import live, syno
 
 GAP = 8                     # logical pixels between and around the feeds
+MAX_SIDE = 5                # most columns or rows
 # Hardware decoding where mpv can use it; otherwise cheaper software decoding, whose small
 # loss of detail does not show at wall size (it roughly halved the CPU time of four 4K HEVC
 # feeds, which otherwise fell behind and broke up).
 WALL_ARGS = ("--hwdec=auto", "--mute=yes", "--vd-lavc-skiploopfilter=all", "--vd-lavc-fast")
-PLACE_TIMEOUT = 10.0        # seconds to wait for a feed's window before giving up on placing it
+PLACE_TIMEOUT = 10.0        # seconds to wait for a window before giving up on placing it
+
+Rect = tuple[int, int, int, int]
 
 
-def _tile_width(columns: int, rows: int, width: float, height: float, bar: int) -> float:
-    return min((width - (columns - 1) * GAP) / columns,
-               ((height - (rows - 1) * GAP) / rows - bar) * 16 / 9)
-
-
-def shape(count: int, width: float, height: float, bar: int = 0) -> tuple[int, int]:
-    """Columns and rows that give `count` 16:9 feeds the largest size in width x height,
-    each with a title bar `bar` high above it."""
-    best = (1, max(1, count))
-    best_size = -1.0
-    for columns in range(1, max(1, count) + 1):
-        rows = math.ceil(count / columns)
-        tile = _tile_width(columns, rows, width, height, bar)
-        if tile > best_size + 1e-9:
-            best, best_size = (columns, rows), tile
-    return best
-
-
-def cells(count: int, area: tuple[int, int, int, int], bar: int = 0) -> list[tuple[int, int, int, int]]:
-    """Rectangles (x, y, width, height) for `count` 16:9 feeds, row by row, GAP apart, the
-    grid centred in `area` (x, y, width, height; monitor_area already leaves GAP around).
-    Each rectangle is the window itself; its title bar, `bar` high, goes above it."""
-    if count <= 0:
+def cells(columns: int, rows: int, area: Rect, bar: int = 0) -> list[Rect]:
+    """The slots of a columns x rows grid of 16:9 windows, row by row, GAP apart, as large
+    as fit and centred in `area` (x, y, width, height; monitor_area already leaves GAP
+    around). Each rectangle is the window itself; its title bar, `bar` high, goes above."""
+    if columns <= 0 or rows <= 0:
         return []
     ax, ay, aw, ah = area
-    columns, rows = shape(count, aw, ah, bar)
-    w = max(1, math.floor(_tile_width(columns, rows, aw, ah, bar)))
+    w = min((aw - (columns - 1) * GAP) / columns, ((ah - (rows - 1) * GAP) / rows - bar) * 16 / 9)
+    w = max(1, math.floor(w))
     h = max(1, math.floor(w * 9 / 16))
     pitch = bar + h + GAP
     left = ax + (aw - (columns * w + (columns - 1) * GAP)) // 2
     top = ay + (ah - (rows * pitch - GAP)) // 2
-    out = []
-    for i in range(count):
-        row, column = divmod(i, columns)
-        # A short last row is centred too.
-        in_row = min(columns, count - row * columns)
-        shift = (columns - in_row) * (w + GAP) // 2
-        out.append((left + shift + column * (w + GAP), top + row * pitch + bar, w, h))
-    return out
+    return [(left + c * (w + GAP), top + r * pitch + bar, w, h) for r in range(rows) for c in range(columns)]
+
+
+def pages(count: int, per_page: int) -> int:
+    return max(1, math.ceil(count / max(1, per_page)))
+
+
+def page_slots(camera_ids: list[str], page: int, size: int) -> list[str | None]:
+    """The slots of one page of the all-cameras wall: its cameras in order, then empty."""
+    shown = camera_ids[page * size:(page + 1) * size]
+    return shown + [None] * (size - len(shown))
+
+
+def assign_slots(current: list[str | None], wanted: list[str], size: int) -> list[str | None]:
+    """Slots for the cameras in `wanted` (at most `size` of them): a camera already on the
+    wall keeps its slot, a new one takes the first empty slot, the rest stay empty."""
+    slots = [c if c in wanted else None for c in (list(current) + [None] * size)[:size]]
+    for camera_id in wanted:
+        if camera_id not in slots and None in slots:
+            slots[slots.index(None)] = camera_id
+    return slots
 
 
 def title_bar() -> int:
@@ -74,10 +75,6 @@ def title_bar() -> int:
         return max(0, min(100, int(option.get("int", 0)))) if isinstance(option, dict) else 0
     except (ValueError, TypeError):
         return 0
-
-
-def pages(count: int, per_page: int) -> int:
-    return max(1, math.ceil(count / max(1, per_page)))
 
 
 def monitor_area(monitors: list[dict], names: list[str] = ()) -> dict | None:
@@ -135,63 +132,152 @@ def monitors() -> list[dict]:
 
 
 class Wall:
-    """The open wall: its players, page and monitor."""
+    """The open wall: one window per slot, its mode, page and monitor. A change keeps the
+    windows of slots that stay the same; a window the user closed stays closed while its
+    slot holds the same thing."""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._players: list[subprocess.Popen] = []
+        self._slots: list[str | None] = []                    # camera id per slot; None: empty
+        self._windows: list[subprocess.Popen | None] = []     # the window in each slot
+        self._dismissed: set[tuple[int, str | None]] = set()  # (slot, content) closed by hand
+        self.grid = (2, 2)
+        self.mode = ""          # "all" | "motion" while open
         self.page = 0
         self.pages = 1
         self.monitor = ""
         self.generation = 0     # counts openings and closings, for whoever watches the wall
 
-    def open(self, session: syno.Session, cameras: list[syno.Camera], page: int, per_page: int,
-             names: list[str] = ()) -> list[str]:
-        """Shows page `page` (clamped) of `cameras` on the first connected monitor of
-        `names`, replacing what the wall showed. Returns the ids shown. Raises RuntimeError
-        when there is nothing to show or no monitor."""
-        self.close()
-        if not cameras:
-            raise RuntimeError("no camera online")
+    def show(self, session: syno.Session, slots: list[syno.Camera | None], grid: tuple[int, int],
+             names: list[str], mode: str, waiting: str = "") -> None:
+        """Makes the wall show `slots` (columns x rows of them, a camera or None for an
+        empty slot, which gets a placeholder saying `waiting`) on the first connected
+        monitor of `names`. Starts only the windows it lacks and stops those no longer
+        wanted. Raises RuntimeError (or the NAS's error) before changing anything."""
         screen = monitor_area(monitors(), names)
         if screen is None:
             raise RuntimeError("no monitor found")
-        per_page = max(1, per_page)
-        total = pages(len(cameras), per_page)
-        page = min(max(0, page), total - 1)
-        shown = cameras[page * per_page:(page + 1) * per_page]
-        # Ask for every address first: a failure leaves no half-open wall behind.
-        urls = [live.stream_url(session, cam) for cam in shown]
-        started = []
+        ids = [c.id if c else None for c in slots]
+        with self._lock:
+            was_open = self._any_alive()
+            same_layout = was_open and grid == self.grid and len(self._slots) == len(ids)
+            old_slots = self._slots if same_layout else []
+            old_windows = self._windows if same_layout else []
+            dismissed = self._dismissed if same_layout else set()
+            for i, window in enumerate(old_windows):
+                if window is not None and window.poll() is not None:
+                    dismissed.add((i, old_slots[i]))
+            dismissed = {(i, c) for i, c in dismissed if i < len(ids) and ids[i] == c}
+        keep = [i < len(old_slots) and old_slots[i] == ids[i] and old_windows[i] is not None
+                and old_windows[i].poll() is None for i in range(len(ids))]
+        todo = [i for i in range(len(ids)) if not keep[i] and (i, ids[i]) not in dismissed]
+        # Ask for every address first: a failure leaves the wall as it was.
+        urls = {i: live.stream_url(session, slots[i]) for i in todo if slots[i] is not None}
+        started: dict[int, subprocess.Popen] = {}
         try:
-            for cam, url in zip(shown, urls):
-                started.append(live.open_player(url, f"{cam.name} · Stationeye wall", WALL_ARGS))
+            for i in todo:
+                cam = slots[i]
+                started[i] = (live.open_player(urls[i], f"{cam.name} · Stationeye wall", WALL_ARGS)
+                              if cam is not None else start_placeholder(waiting))
         except RuntimeError:
-            for process in started:
+            for process in started.values():
                 _stop(process)
             raise
+        windows = [old_windows[i] if keep[i] else started.get(i) for i in range(len(ids))]
         with self._lock:
-            self._players = started
-            self.page, self.pages, self.monitor = page, total, screen["name"]
-            self.generation += 1
-        for process, rect in zip(started, cells(len(started), screen["area"], title_bar())):
-            threading.Thread(target=place, args=(process.pid, screen["workspace"], rect), daemon=True).start()
-        return [cam.id for cam in shown]
+            previous = (self._windows if not same_layout else
+                        [w for i, w in enumerate(old_windows) if not keep[i]])
+            self._slots, self._windows, self._dismissed = ids, windows, dismissed
+            self.grid, self.mode, self.monitor = grid, mode, screen["name"]
+            if not was_open:
+                self.generation += 1
+        rects = cells(grid[0], grid[1], screen["area"], title_bar())
+        # New windows first, then the old ones go, so a slot is never left bare for long.
+        for i, process in started.items():
+            threading.Thread(target=place, args=(process.pid, screen["workspace"], rects[i]), daemon=True).start()
+        if not same_layout:
+            for i, process in enumerate(windows):
+                if process is not None and i not in started:
+                    threading.Thread(target=place, args=(process.pid, screen["workspace"], rects[i]),
+                                     daemon=True).start()
+        for process in previous:
+            if process is not None and process not in windows:
+                _stop(process)
+
+    def slots(self) -> list[str | None]:
+        with self._lock:
+            return list(self._slots)
+
+    def shown(self) -> list[str]:
+        """The cameras whose feeds are open, in slot order."""
+        with self._lock:
+            return [c for c, w in zip(self._slots, self._windows)
+                    if c is not None and w is not None and w.poll() is None]
 
     def close(self) -> bool:
-        """Closes every feed; returns whether the wall was open."""
+        """Closes every window; returns whether the wall was open."""
         with self._lock:
-            players, self._players = self._players, []
-            if players:
+            windows = [w for w in self._windows if w is not None]
+            self._slots, self._windows, self._dismissed, self.mode = [], [], set(), ""
+            if windows:
                 self.generation += 1
-        for process in players:
+        for process in windows:
             _stop(process)
-        return bool(players)
+        return bool(windows)
 
     def is_open(self) -> bool:
-        """Whether a feed is still running: closing every window by hand closes the wall."""
+        """Whether a window of the wall is still open: closing all of them by hand closes it."""
         with self._lock:
-            return any(p.poll() is None for p in self._players)
+            return self._any_alive()
+
+    def _any_alive(self) -> bool:
+        return any(w is not None and w.poll() is None for w in self._windows)
+
+
+# ------------------------------------------------------------ motion wall (#62)
+
+def motion_cameras(events, muted: set[str], now_ms: int, linger: float, limit: int,
+                   order: list[str]) -> list[str]:
+    """The cameras a motion wall shows: those recording motion now or that stopped less
+    than `linger` seconds ago, muted ones left out. Beyond `limit`, those whose motion
+    began last. In `order` (the camera list), so feeds keep their places."""
+    began: dict[str, int] = {}
+    for ev in events:
+        if not ev.alerting or ev.camera in muted:
+            continue
+        if ev.recording or (ev.end and now_ms - ev.end < linger * 1000):
+            began[ev.camera] = max(began.get(ev.camera, 0), ev.start)
+    chosen = set(sorted(began, key=lambda c: began[c], reverse=True)[:max(1, limit)])
+    rank = {c: i for i, c in enumerate(order)}
+    return sorted(chosen, key=lambda c: (rank.get(c, len(rank)), c))
+
+
+_PLACEHOLDER_TEXT = re.compile(r"[^\w .!…-]")
+
+
+def placeholder_url(text: str) -> str:
+    """An endless dark frame, one a second, with `text` (if any) in the middle (lavfi).
+    Characters the filter graph would read as syntax are dropped."""
+    text = _PLACEHOLDER_TEXT.sub("", text)[:60].strip()
+    url = "av://lavfi:color=c=0x1e1e2e:s=1280x720:r=1"
+    if text:
+        url += f",drawtext=text='{text}':fontcolor=0xcdd6f4:fontsize=40:x=(w-tw)/2:y=(h-th)/2"
+    return url
+
+
+def start_placeholder(text: str) -> subprocess.Popen:
+    """The window of an empty slot. mpv takes lavfi sources only on its command
+    line (never from a playlist), and the text is the panel's, nothing secret."""
+    argv = ["mpv", "--force-window=immediate", "--keep-open=no", "--load-scripts=no",
+            "--resume-playback=no", "--save-position-on-quit=no", "--really-quiet", "--mute=yes",
+            "--title=Stationeye wall", placeholder_url(text)]
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as err:
+        raise RuntimeError(f"cannot start mpv: {err.strerror or err}") from None
+    threading.Thread(target=process.wait, daemon=True).start()
+    return process
 
 
 def _stop(process: subprocess.Popen) -> None:

@@ -83,8 +83,11 @@
   "setup.loading": "Načítavajú sa uložené nastavenia…",
   "wall": "STENA KAMIER",
   "wall.page": "STENA KAMIER · STRANA %1 Z %2",
-  "wall.open": "Otvoriť stenu",
+  "wall.open": "Všetky kamery",
   "wall.prev": "Predošlá",
   "wall.next": "Ďalšia",
-  "wall.close": "Zavrieť stenu"
+  "wall.close": "Zavrieť stenu",
+  "wall.motion": "Len pohyb",
+  "wall.motionOpen": "STENA KAMIER · POHYB",
+  "wall.waiting": "Čaká sa na pohyb"
 }

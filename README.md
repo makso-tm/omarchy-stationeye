@@ -198,22 +198,31 @@ WireGuard.
 
 ### Camera wall
 
-**Open wall** in the panel shows the live feeds of the online cameras side by side on
-one monitor: one `mpv` window per camera, floating, sized and placed by Stationeye as
-a grid that suits the monitor, whatever layout your Hyprland uses. It opens on the
-monitor of the bar whose panel you used (the focused monitor from a key binding);
-`wallMonitor` pins it to a monitor by name, such as an external display, whenever that
-one is connected. With more cameras than `wallPerPage` (4 by default) the wall shows a
-page at a time; **Previous** and **Next** in the panel, or the `wall next` key binding
-(`nextWallPage`), turn the pages. **Close wall** closes every feed, and so does
-closing the windows yourself. Feeds play without sound and with hardware decoding
-where `mpv` can use it.
+**All cameras** under Camera wall in the panel shows the live feeds of the online
+cameras in a fixed grid on one monitor, `wallGrid` columns by rows (2x2 by default;
+3x2, 3x3, 4x3 and 4x4 too): one `mpv` window per slot, floating, sized and placed by
+Stationeye, whatever layout your Hyprland uses. An empty slot holds a dark placeholder
+window. The wall opens on the monitor of the bar whose panel you used (the focused
+monitor from a key binding); `wallMonitor` pins it to a monitor by name, such as an
+external display, whenever that one is connected. With more cameras than slots the
+wall shows a page at a time; **Previous** and **Next** in the panel, or `nextWallPage`
+from a key binding, turn the pages. **Close wall** closes every window, and so does
+closing them all yourself. Feeds play without sound and with hardware decoding where
+`mpv` can use it.
+
+**Motion only** fills the same grid with just the cameras recording motion: a camera
+takes a free slot when its motion recording starts and keeps it until `wallLingerSec`
+seconds (30 by default) after the recording ends, unless new motion keeps it longer;
+the other slots wait with a placeholder that says so. Feeds never move between slots.
+With more cameras in motion than slots, those whose motion began last are shown. Muted
+cameras stay off, while silence and Home Mode leave the wall alone, since you opened
+it on purpose. A window you close stays closed until its slot changes.
 
 Surveillance Station sends each feed at its live view stream (see Live video), and
 four 4K streams take about 1 GB of memory and two to three CPU cores to decode. A wall
 is much lighter when the live view stream is a lower one (for example 720p or less);
-that choice also changes what other Surveillance Station clients show. More than 4
-feeds per page is only practical with such a stream.
+that choice also changes what other Surveillance Station clients show. A grid larger
+than 2x2 is only practical with such a stream.
 
 ### Recordings
 
@@ -231,7 +240,7 @@ recorded opens the live feed instead.
 omarchy-shell io.github.makso-tm.stationeye toggle        # open or close the panel
 omarchy-shell io.github.makso-tm.stationeye live 3        # live feed: position, id, or name prefix
 omarchy-shell io.github.makso-tm.stationeye latest        # live feed of the latest event's camera
-omarchy-shell io.github.makso-tm.stationeye wall          # camera wall: toggle, open, close, next, prev or status
+omarchy-shell io.github.makso-tm.stationeye wall          # camera wall: toggle, open, motion, close, next, prev or status
 omarchy-shell io.github.makso-tm.stationeye silence 60    # silence alerts for 60 minutes (0 = until woken)
 omarchy-shell io.github.makso-tm.stationeye resume        # wake alerts
 omarchy-shell io.github.makso-tm.stationeye toggleSilence # silence until woken, or wake
@@ -255,6 +264,7 @@ o.bind("SUPER + ALT + H", "Surveillance Home Mode", { ipc = "io.github.makso-tm.
 o.bind("SUPER + ALT + J", "Replay latest camera event", { ipc = "io.github.makso-tm.stationeye.playLatest" })
 o.bind("SUPER + ALT + W", "Camera wall", { ipc = "io.github.makso-tm.stationeye.toggleWall" })
 o.bind("SUPER + ALT + N", "Next camera wall page", { ipc = "io.github.makso-tm.stationeye.nextWallPage" })
+o.bind("SUPER + ALT + M", "Motion camera wall", { ipc = "io.github.makso-tm.stationeye.toggleMotionWall" })
 ```
 
 Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
@@ -270,8 +280,9 @@ Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
 | `muted` | `[]` | Camera ids that never alert |
 | `homeModeSilences` | `true` | No notifications while Home Mode is on |
 | `eventLog` | `false` | Append events to `~/.local/state/stationeye/events.jsonl` |
-| `wallPerPage` | `4` | Live feeds the camera wall shows at once (1–16) |
+| `wallGrid` | `2x2` | Camera wall grid, columns x rows: `2x2`, `3x2`, `3x3`, `4x3` or `4x4` |
 | `wallMonitor` | `""` | Monitor name to show the camera wall on when connected; empty: the bar's monitor |
+| `wallLingerSec` | `30` | Seconds a camera stays on the motion-only wall after its motion ends (0–600) |
 
 ```bash
 omarchy bar set io.github.makso-tm.stationeye snapshotIntervalSec 5 --json
