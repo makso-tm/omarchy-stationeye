@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.6] - 2026-12-25
+
+### Fixed
+- After the panel and a running daemon turn out to speak different protocol versions,
+  the panel keeps asking for a restart until a compatible daemon starts, and no longer
+  sends it settings or commands. The setup form no longer hides the restart action,
+  and the prompt stays while a restarted daemon has not answered yet (#33).
+- IPC commands that need the daemon report `outdated: restart needed` or `not sent`
+  instead of `ok` when the command was not sent (#33).
+- Opening setup checks the saved NAS address once, however many bars show the widget,
+  and cancelling setup before the saved settings arrive no longer starts a check
+  (#39).
+- The daemon no longer spins while disconnected after reloading an unusable
+  configuration (#43).
+- A motion recording that newer recordings push off the newest page no longer shows as
+  finished while the camera is still recording: the daemon looks it up further back
+  and ends it only when the NAS reports it finished, with the NAS's end time (#44).
+- Muting or unmuting a camera keeps the mute of every other camera, also one the NAS
+  does not list at the moment, so it stays muted when it comes back (#46).
+
 ## [0.4.5] - 2026-12-13
 
 ### Fixed
