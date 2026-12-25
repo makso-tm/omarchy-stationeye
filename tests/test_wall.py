@@ -275,31 +275,47 @@ class DaemonRaces(unittest.TestCase):
             worker.join(5)
         self.assertEqual(targets, [["B"], ["C"]])         # paging stays in place (relocate off)
 
-    def test_a_signal_only_asks_the_loop_to_stop(self):
-        """#78, #82, #84: the handler takes no lock, starts no thread and raises nothing, so
-        it cannot cut a close short. Runs in a child, so a regression fails on the timeout
-        instead of hanging the tests; the child uses the runtime folder this test made (#86)."""
+    def test_a_signal_closes_the_wall_while_the_main_thread_waits_for_the_nas(self):
+        """#78, #82, #84, #88: the handler takes no lock and starts no thread; the stopper
+        closes the wall and ends the process while the main thread is still stuck in a NAS
+        request (here holding the command queue's lock too). Runs in a child with a
+        timeout, in the runtime folder this test made (#86)."""
         import os
+        import signal
         import subprocess
         import sys
         child = textwrap.dedent("""
-            import io, os, signal, threading
+            import io, os, sys, threading, time
             from pathlib import Path
             from stationeye import daemon
             d = daemon.Daemon(daemon.Out(io.StringIO()), Path(os.environ["XDG_RUNTIME_DIR"]) / "env")
-            signal.signal(signal.SIGTERM, d.stop_on_signal)
-            threading.Thread.start = None          # no thread can be started
-            with d.commands.mutex:                   # as inside get()
-                os.kill(os.getpid(), signal.SIGTERM)
-                for _ in range(1000):                # let the handler run, uninterrupted
-                    pass
-            print("asked", d.stop_requested)
+            class Wall:
+                def close(self):
+                    print("closed", flush=True)
+            d.wall = Wall()
+            def stuck():
+                start = threading.Thread.start
+                threading.Thread.start = None    # the handler may start no thread
+                with d.commands.mutex:           # nor wait for the queue's lock
+                    print("waiting", flush=True)
+                    time.sleep(60)               # a NAS request that does not answer
+            d.serve = stuck
+            d.run()
+            print("main thread returned", flush=True)
         """)
         root = Path(__file__).resolve().parent.parent
         before = set(os.listdir(os.environ["XDG_RUNTIME_DIR"]))
-        result = subprocess.run([sys.executable, "-c", child], cwd=root, capture_output=True,
-                                text=True, timeout=20)
-        self.assertEqual(result.stdout.strip(), "asked True", result.stderr)
+        proc = subprocess.Popen([sys.executable, "-c", child], cwd=root, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(proc.stdout.readline().strip(), "waiting")
+            proc.send_signal(signal.SIGTERM)
+            out, err = proc.communicate(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        self.assertEqual((proc.returncode, out.strip()), (0, "closed"), err)
         self.assertLessEqual(set(os.listdir(os.environ["XDG_RUNTIME_DIR"])) - before, {"env"})
 
 
