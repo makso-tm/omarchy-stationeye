@@ -236,11 +236,13 @@ class Wall:
         """Closes every window; returns whether the wall was open."""
         with self._lock:
             windows = [w for w in self._windows if w is not None]
+            # Each player is stopped before the wall forgets it, so nothing that cuts the
+            # close short leaves a window no one tracks (#84). Stopping only signals it.
+            for process in windows:
+                _stop(process)
             self._slots, self._windows, self._dismissed, self.mode = [], [], set(), ""
             if windows:
                 self.generation += 1
-        for process in windows:
-            _stop(process)
         return bool(windows)
 
     def is_open(self) -> bool:

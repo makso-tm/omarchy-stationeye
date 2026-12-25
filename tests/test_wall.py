@@ -252,30 +252,72 @@ class DaemonRaces(unittest.TestCase):
         worker.join(5)
         self.assertEqual(targets, [["HDMI-A-1"]])
 
-    def test_a_signal_ends_the_daemon_whatever_its_main_thread_holds(self):
-        """#78, #82: the handler takes no lock and starts no thread. Runs in a child, so a
-        regression fails on the timeout instead of hanging the tests."""
+    def test_a_newer_open_wins_over_an_older_one_still_waiting(self):
+        """#85: opens that reach the wall out of order leave it where the user asked last."""
+        import threading
+        d = self.d
+        d.session = mock.Mock()
+        d.cameras = [syno.Camera(str(i), f"C{i}", True, True, 1) for i in range(1, 5)]
+        targets = []
+        d.wall = mock.Mock(is_open=lambda: True, mode="all", grid=(2, 2), slots=lambda: [None] * 4,
+                           generation=1, page=0, pages=1, monitor="B", shown=lambda: [])
+        d.wall.show = lambda session, slots, grid, names, *a, **k: targets.append(names)
+        with mock.patch.object(self.daemon_module.threading, "Thread") as thread:
+            d.wall_command({"action": "open", "grid": [2, 2], "monitors": ["A"]})
+            first = thread.call_args.kwargs
+            d.wall_command({"action": "open", "grid": [2, 2], "monitors": ["B"]})
+            second = thread.call_args.kwargs
+            d.wall_command({"action": "next", "grid": [2, 2], "monitors": ["C"]})
+            paging = thread.call_args.kwargs
+        for job in (second, first, paging):              # the older open comes last
+            worker = threading.Thread(target=job["target"], args=job["args"])
+            worker.start()
+            worker.join(5)
+        self.assertEqual(targets, [["B"], ["C"]])         # paging stays in place (relocate off)
+
+    def test_a_signal_only_asks_the_loop_to_stop(self):
+        """#78, #82, #84: the handler takes no lock, starts no thread and raises nothing, so
+        it cannot cut a close short. Runs in a child, so a regression fails on the timeout
+        instead of hanging the tests; the child uses the runtime folder this test made (#86)."""
+        import os
         import subprocess
         import sys
         child = textwrap.dedent("""
-            import io, os, signal, tempfile, threading
+            import io, os, signal, threading
             from pathlib import Path
             from stationeye import daemon
-            os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
             d = daemon.Daemon(daemon.Out(io.StringIO()), Path(os.environ["XDG_RUNTIME_DIR"]) / "env")
             signal.signal(signal.SIGTERM, d.stop_on_signal)
             threading.Thread.start = None          # no thread can be started
-            try:
-                with d.commands.mutex:               # as inside get()
-                    os.kill(os.getpid(), signal.SIGTERM)
-                    signal.pause()
-            except daemon.StopDaemon:
-                print("stopped", signal.getsignal(signal.SIGTERM) == signal.SIG_IGN)
+            with d.commands.mutex:                   # as inside get()
+                os.kill(os.getpid(), signal.SIGTERM)
+                for _ in range(1000):                # let the handler run, uninterrupted
+                    pass
+            print("asked", d.stop_requested)
         """)
         root = Path(__file__).resolve().parent.parent
+        before = set(os.listdir(os.environ["XDG_RUNTIME_DIR"]))
         result = subprocess.run([sys.executable, "-c", child], cwd=root, capture_output=True,
                                 text=True, timeout=20)
-        self.assertEqual(result.stdout.strip(), "stopped True", result.stderr)
+        self.assertEqual(result.stdout.strip(), "asked True", result.stderr)
+        self.assertLessEqual(set(os.listdir(os.environ["XDG_RUNTIME_DIR"])) - before, {"env"})
+
+
+class ClosingTheWall(unittest.TestCase):
+    def test_a_close_cut_short_leaves_the_rest_tracked(self):
+        """#84: players are forgotten only after they were stopped, so a close that is cut
+        short leaves the others for the next close."""
+        players = [FakePlayer() for _ in range(3)]
+        players[1].terminate = mock.Mock(side_effect=KeyboardInterrupt)
+        w = wall.Wall()
+        w._slots, w._windows = ["1", "2", "3"], list(players)
+        with self.assertRaises(KeyboardInterrupt):
+            w.close()
+        self.assertTrue(w.is_open())
+        players[1].terminate = lambda: setattr(players[1], "stopped", True)
+        self.assertTrue(w.close())
+        self.assertTrue(all(p.stopped for p in players))
+        self.assertFalse(w.is_open())
 
 
 class FakePlayer:

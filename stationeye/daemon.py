@@ -45,6 +45,7 @@ EVENT_IMAGES = 20          # notification stills kept
 LATE_ALERT = 120_000       # ms: an event first seen after it ended still alerts if this recent
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
 SNAPSHOT_WORKERS = 3
+STOP_POLL = 0.5             # seconds between checks for a stop asked by a signal
 WALL_STOP_WAIT = 10.0       # seconds a stopping daemon waits for a wall change in flight
 WALL_POLL = 1.0             # seconds between checks whether the wall's windows are still open
 MAX_LINE = 64 * 1024
@@ -67,11 +68,6 @@ class Out:
                 self.stream.flush()
             except (BrokenPipeError, ValueError):
                 os._exit(0)
-
-
-class StopDaemon(BaseException):
-    """Raised by the signal handler on the main thread to end the daemon (#82). Not an
-    Exception, so no guard swallows it."""
 
 
 class Daemon:
@@ -98,8 +94,10 @@ class Daemon:
         self.wall = wall.Wall()
         self.wall_lock = threading.Lock()     # one change of the wall at a time
         self.wall_watched = 0                 # the wall opening whose windows are watched
+        self.wall_opens = 0                   # opens asked for, in order (#85)
         self.wall_options = {"grid": (2, 2), "names": [], "linger": 30.0, "waiting": "Waiting for motion"}
         self.stopping = False
+        self.stop_requested = False           # set by the signal handler (#84)
         # Alerts: what the panel wants notified, and the recordings already seen.
         self.event_dir = config.runtime_dir() / "events"
         self.event_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -663,7 +661,13 @@ class Daemon:
                              "waiting": waiting[:100] if isinstance(waiting, str) else "Waiting for motion"}
         # The monitors an open asks for travel with it: a later command may replace the
         # shared settings before this one gets the wall (#81).
-        threading.Thread(target=self.change_wall, args=(action, names), daemon=True).start()
+        if action in ("open", "motion"):
+            # Opens are numbered in the order they came; one overtaken by a newer open
+            # while it waited for the wall is skipped, so the wall ends where the user
+            # asked last (#85).
+            self.wall_opens += 1
+        threading.Thread(target=self.change_wall, args=(action, names, self.wall_opens),
+                         daemon=True).start()
 
     def wall_state(self, message: str = "") -> None:
         """Tells the panel how the wall stands."""
@@ -686,7 +690,7 @@ class Daemon:
         current = self.wall.slots() if self.wall.mode == "motion" and self.wall.grid == (columns, rows) else []
         return wall.assign_slots(current, wanted, columns * rows)
 
-    def change_wall(self, action: str, names: list[str] | None = None) -> None:
+    def change_wall(self, action: str, names: list[str] | None = None, opens: int | None = None) -> None:
         """open | motion (from the user: the wall goes to the monitor asked for), next | prev
         (pages, in place), update (new settings, in place), follow (motion, in place)."""
         with self.wall_lock:
@@ -696,6 +700,8 @@ class Daemon:
             columns, rows = options["grid"]
             size = columns * rows
             if self.stopping:
+                return
+            if action in ("open", "motion") and opens is not None and opens != self.wall_opens:
                 return
             session = self.session
             if action in ("next", "prev") and (not self.wall.is_open() or self.wall.mode != "all"):
@@ -990,16 +996,10 @@ class Daemon:
 
     def stop_on_signal(self, signum, frame) -> None:
         """The shell stops the daemon with a signal when it restarts or the plugin is
-        disabled: leave the loop, so the wall's windows are closed like on end of input (#72).
-        The handler takes no lock and starts no thread (#78, #82): it raises StopDaemon on
-        the main thread, which unwinds out of any wait, and further signals are ignored
-        while the daemon cleans up."""
-        for other in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            try:
-                signal.signal(other, signal.SIG_IGN)
-            except (ValueError, OSError):
-                pass
-        raise StopDaemon
+        disabled. The handler only sets a flag: it takes no lock, starts no thread and
+        interrupts nothing (#78, #82, #84). The main loop sees it within STOP_POLL seconds
+        and leaves, and the wall's windows are closed like on end of input (#72)."""
+        self.stop_requested = True
 
     def run(self) -> int:
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -1009,8 +1009,6 @@ class Daemon:
                 pass
         try:
             self.serve()
-        except StopDaemon:
-            pass
         finally:
             self.shut_down()
         return 0
@@ -1020,14 +1018,14 @@ class Daemon:
         threading.Thread(target=self.read_stdin, daemon=True).start()
         threading.Thread(target=self.snapshot_loop, daemon=True).start()
         self.guarded(self.connect)
-        while True:
+        while not self.stop_requested:
             # tick only polls events while connected. An expired event deadline
             # from a disconnected session must not keep the command queue spinning.
             event_deadline = self.next_events if self.session else float("inf")
             held_deadline = self.unconfirmed_until if self.deferred else float("inf")
             timeout = max(0.0, min(self.next_refresh, event_deadline, held_deadline) - time.monotonic())
             try:
-                msg = self.commands.get(timeout=min(timeout, 3600))
+                msg = self.commands.get(timeout=min(timeout, STOP_POLL))
             except queue.Empty:
                 msg = False
             if msg is None:
