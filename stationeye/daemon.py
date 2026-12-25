@@ -45,7 +45,6 @@ EVENT_IMAGES = 20          # notification stills kept
 LATE_ALERT = 120_000       # ms: an event first seen after it ended still alerts if this recent
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
 SNAPSHOT_WORKERS = 3
-STOP_POLL = 0.5             # seconds between checks for a stop asked by a signal
 WALL_STOP_WAIT = 10.0       # seconds a stopping daemon waits for a wall change in flight
 WALL_POLL = 1.0             # seconds between checks whether the wall's windows are still open
 MAX_LINE = 64 * 1024
@@ -98,6 +97,7 @@ class Daemon:
         self.wall_options = {"grid": (2, 2), "names": [], "linger": 30.0, "waiting": "Waiting for motion"}
         self.stopping = False
         self.stop_requested = False           # set by the signal handler (#84)
+        self.stop_pipe: tuple[int, int] | None = None   # the handler wakes the stopper (#88)
         # Alerts: what the panel wants notified, and the recordings already seen.
         self.event_dir = config.runtime_dir() / "events"
         self.event_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -996,12 +996,38 @@ class Daemon:
 
     def stop_on_signal(self, signum, frame) -> None:
         """The shell stops the daemon with a signal when it restarts or the plugin is
-        disabled. The handler only sets a flag: it takes no lock, starts no thread and
-        interrupts nothing (#78, #82, #84). The main loop sees it within STOP_POLL seconds
-        and leaves, and the wall's windows are closed like on end of input (#72)."""
+        disabled. The handler takes no lock, starts no thread and interrupts nothing (#78,
+        #82, #84): it sets a flag and writes a byte to a pipe, both safe wherever the main
+        thread is. The stopper thread reads it and closes the wall at once, also while the
+        main thread waits for the NAS (#88)."""
         self.stop_requested = True
+        try:
+            os.write(self.stop_pipe[1], b"x")
+        except (OSError, TypeError):           # pipe full (a stop is on its way) or not made
+            pass
+
+    def stopper(self, read_end: int) -> None:
+        """Waits for a stop asked by a signal; then closes the wall's windows and ends the
+        process. The main thread may sit in a NAS request for seconds and is not waited for;
+        the session is left to expire, as when a signal ended 0.4.x."""
+        try:
+            os.read(read_end, 1)
+        except OSError:
+            return
+        self.stopping = True
+        self.watch_event.set()
+        try:
+            if self.wall_lock.acquire(timeout=WALL_STOP_WAIT):
+                self.wall_lock.release()
+            self.wall.close()
+        finally:
+            os._exit(0)
 
     def run(self) -> int:
+        read_end, write_end = os.pipe()
+        os.set_blocking(write_end, False)
+        self.stop_pipe = (read_end, write_end)
+        threading.Thread(target=self.stopper, args=(read_end,), daemon=True).start()
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             try:
                 signal.signal(signum, self.stop_on_signal)
@@ -1025,7 +1051,7 @@ class Daemon:
             held_deadline = self.unconfirmed_until if self.deferred else float("inf")
             timeout = max(0.0, min(self.next_refresh, event_deadline, held_deadline) - time.monotonic())
             try:
-                msg = self.commands.get(timeout=min(timeout, STOP_POLL))
+                msg = self.commands.get(timeout=min(timeout, 3600))
             except queue.Empty:
                 msg = False
             if msg is None:
