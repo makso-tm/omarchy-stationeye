@@ -54,6 +54,8 @@ def check_text(issue, text):
 
     previous = ""
     for n, line in enumerate(text.splitlines(), 1):
+        if line.strip() == "":
+            line = ""                           # spaces only: a blank line, as in Markdown (#52)
         # Text right after an entry's line continues it, so a number there is no list.
         continues, previous = entry is not None and previous != "", line
         if HEADING.match(line):
