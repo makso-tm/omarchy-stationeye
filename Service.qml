@@ -181,6 +181,7 @@ Item {
       desktop: desktop,
       silenced: silenced || homeQuiet,
       muted: daemonMutes,
+      camerasRev: camerasRev,
       log: eventLog,
       labels: { motion: strings.t("kind.motion"), event: strings.t("kind.event") }
     })
@@ -465,6 +466,10 @@ Item {
       break
     case "cameras":
       handleCameras(msg.cameras instanceof Array ? msg.cameras : [])
+      // Always answer a new list with the mutes for it: the daemon holds alerts of cameras
+      // new to the list until then (#56).
+      camerasRev = Math.max(0, Math.round(Number(msg.rev) || 0))
+      Qt.callLater(pushAlerts)
       break
     case "snapshot":
       var snaps = {}
@@ -587,6 +592,7 @@ Item {
   onSnapshotIntervalChanged: if (watching) Qt.callLater(pushWatch)
   onDesktopChanged: Qt.callLater(pushAlerts)
   // Sent again when a mute or the listed cameras change what the daemon must apply (#51).
+  property int camerasRev: 0     // the daemon's camera list the mutes below are for
   readonly property var daemonMutes: Alerts.daemonMutes(muted, cameras)
   readonly property string _daemonMutesKey: daemonMutes.join(",")
   on_DaemonMutesKeyChanged: Qt.callLater(pushAlerts)
