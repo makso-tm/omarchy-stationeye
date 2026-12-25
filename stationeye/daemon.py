@@ -69,6 +69,11 @@ class Out:
                 os._exit(0)
 
 
+class StopDaemon(BaseException):
+    """Raised by the signal handler on the main thread to end the daemon (#82). Not an
+    Exception, so no guard swallows it."""
+
+
 class Daemon:
     def __init__(self, out: Out, config_path: Path | None = None):
         self.out = out
@@ -656,7 +661,9 @@ class Daemon:
             names = self.wall_options["names"]
         self.wall_options = {"grid": (columns, rows), "names": names, "linger": linger,
                              "waiting": waiting[:100] if isinstance(waiting, str) else "Waiting for motion"}
-        threading.Thread(target=self.change_wall, args=(action,), daemon=True).start()
+        # The monitors an open asks for travel with it: a later command may replace the
+        # shared settings before this one gets the wall (#81).
+        threading.Thread(target=self.change_wall, args=(action, names), daemon=True).start()
 
     def wall_state(self, message: str = "") -> None:
         """Tells the panel how the wall stands."""
@@ -679,7 +686,7 @@ class Daemon:
         current = self.wall.slots() if self.wall.mode == "motion" and self.wall.grid == (columns, rows) else []
         return wall.assign_slots(current, wanted, columns * rows)
 
-    def change_wall(self, action: str) -> None:
+    def change_wall(self, action: str, names: list[str] | None = None) -> None:
         """open | motion (from the user: the wall goes to the monitor asked for), next | prev
         (pages, in place), update (new settings, in place), follow (motion, in place)."""
         with self.wall_lock:
@@ -701,6 +708,7 @@ class Daemon:
                 relocate = False
             else:
                 relocate = action in ("open", "motion")
+            target = names if names is not None else options["names"]
             cameras = [c for c in list(self.cameras) if c.online]
             by_id = {c.id: c for c in cameras}
             try:
@@ -709,7 +717,7 @@ class Daemon:
                 if action == "motion":
                     slots = self.motion_slots(options)
                     self.wall.show(session, [by_id.get(c) if c else None for c in slots], (columns, rows),
-                                   options["names"], "motion", options["waiting"], relocate)
+                                   target, "motion", options["waiting"], relocate)
                 else:
                     if not cameras:
                         raise RuntimeError("no camera online")
@@ -722,7 +730,7 @@ class Daemon:
                         page = min(self.wall.page, total - 1)
                     slots = wall.page_slots([c.id for c in cameras], page, size)
                     self.wall.show(session, [by_id.get(c) if c else None for c in slots], (columns, rows),
-                                   options["names"], "all", relocate=relocate)
+                                   target, "all", relocate=relocate)
                     self.wall.page, self.wall.pages = page, total
             except (RuntimeError, net.NetError, syno.ApiError) as err:
                 message = str(err)
@@ -983,9 +991,15 @@ class Daemon:
     def stop_on_signal(self, signum, frame) -> None:
         """The shell stops the daemon with a signal when it restarts or the plugin is
         disabled: leave the loop, so the wall's windows are closed like on end of input (#72).
-        The handler runs on the main thread, which may hold the queue's lock inside get():
-        another thread puts the stop there, so the handler never waits for that lock (#78)."""
-        threading.Thread(target=self.commands.put, args=(None,), daemon=True).start()
+        The handler takes no lock and starts no thread (#78, #82): it raises StopDaemon on
+        the main thread, which unwinds out of any wait, and further signals are ignored
+        while the daemon cleans up."""
+        for other in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            try:
+                signal.signal(other, signal.SIG_IGN)
+            except (ValueError, OSError):
+                pass
+        raise StopDaemon
 
     def run(self) -> int:
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -993,6 +1007,15 @@ class Daemon:
                 signal.signal(signum, self.stop_on_signal)
             except (ValueError, OSError):     # not the main thread, as in some tests
                 pass
+        try:
+            self.serve()
+        except StopDaemon:
+            pass
+        finally:
+            self.shut_down()
+        return 0
+
+    def serve(self) -> None:
         self.out("hello", version=VERSION, protocol=PROTOCOL)
         threading.Thread(target=self.read_stdin, daemon=True).start()
         threading.Thread(target=self.snapshot_loop, daemon=True).start()
@@ -1012,6 +1035,8 @@ class Daemon:
             if msg:
                 self.guarded(self.handle, msg)
             self.guarded(self.tick)
+
+    def shut_down(self) -> None:
         self.stopping = True
         self.watch_event.set()
         # The wall's feeds belong to the panel that opened them; none is left behind. A
@@ -1021,7 +1046,6 @@ class Daemon:
         self.wall.close()
         if self.session:
             self.session.logout()
-        return 0
 
 
 def main() -> int:

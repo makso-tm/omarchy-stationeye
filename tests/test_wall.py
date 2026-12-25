@@ -1,5 +1,7 @@
 """The camera wall's geometry (#61): grid shape, cells and the monitor's usable area."""
 
+import textwrap
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -228,16 +230,52 @@ class DaemonRaces(unittest.TestCase):
         worker.join(5)
         self.assertEqual(shows, [(1, (1, 1))])
 
-    def test_a_signal_never_waits_for_the_command_queue(self):
-        """#78: the handler runs on the main thread, which may hold the queue's lock."""
+    def test_an_open_keeps_its_own_monitors(self):
+        """#81: a page command that replaces the shared settings while an open waits for
+        the wall does not change where the open puts it."""
         import threading
-        import time
-        q = self.d.commands
-        with q.mutex:                                   # as inside get()
-            started = time.monotonic()
-            self.d.stop_on_signal(15, None)
-            self.assertLess(time.monotonic() - started, 1)
-        self.assertIsNone(q.get(timeout=5))
+        d = self.d
+        d.session = mock.Mock()
+        d.cameras = [syno.Camera(str(i), f"C{i}", True, True, 1) for i in range(1, 5)]
+        targets = []
+        d.wall = mock.Mock(is_open=lambda: True, mode="all", grid=(2, 2), slots=lambda: [None] * 4,
+                           generation=1, page=0, pages=1, monitor="DP-1", shown=lambda: [])
+        d.wall.show = lambda session, slots, grid, names, *a, **k: targets.append(names)
+        d.wall_lock.acquire()
+        with mock.patch.object(self.daemon_module.threading, "Thread") as thread:
+            d.wall_command({"action": "open", "grid": [2, 2], "monitors": ["HDMI-A-1"]})
+            opening = thread.call_args.kwargs
+            d.wall_command({"action": "next", "grid": [2, 2], "monitors": ["eDP-1"]})
+        worker = threading.Thread(target=opening["target"], args=opening["args"])
+        worker.start()
+        d.wall_lock.release()
+        worker.join(5)
+        self.assertEqual(targets, [["HDMI-A-1"]])
+
+    def test_a_signal_ends_the_daemon_whatever_its_main_thread_holds(self):
+        """#78, #82: the handler takes no lock and starts no thread. Runs in a child, so a
+        regression fails on the timeout instead of hanging the tests."""
+        import subprocess
+        import sys
+        child = textwrap.dedent("""
+            import io, os, signal, tempfile, threading
+            from pathlib import Path
+            from stationeye import daemon
+            os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
+            d = daemon.Daemon(daemon.Out(io.StringIO()), Path(os.environ["XDG_RUNTIME_DIR"]) / "env")
+            signal.signal(signal.SIGTERM, d.stop_on_signal)
+            threading.Thread.start = None          # no thread can be started
+            try:
+                with d.commands.mutex:               # as inside get()
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    signal.pause()
+            except daemon.StopDaemon:
+                print("stopped", signal.getsignal(signal.SIGTERM) == signal.SIG_IGN)
+        """)
+        root = Path(__file__).resolve().parent.parent
+        result = subprocess.run([sys.executable, "-c", child], cwd=root, capture_output=True,
+                                text=True, timeout=20)
+        self.assertEqual(result.stdout.strip(), "stopped True", result.stderr)
 
 
 class FakePlayer:
