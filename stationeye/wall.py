@@ -159,6 +159,9 @@ class Wall:
         `relocate`: put the wall on the first connected monitor of `names` (else the
         focused one) and its active workspace, moving the windows it keeps there too. Without
         it the wall stays where it is, whatever monitor or workspace has the focus now (#71)."""
+        if len(slots) != grid[0] * grid[1]:
+            # Checked before any player starts: a mismatch would leave windows unplaced (#77).
+            raise RuntimeError(f"{len(slots)} slots for a {grid[0]}x{grid[1]} grid")
         with self._lock:
             was_open = self._any_alive()
             target = (self.monitor, self.workspace)
