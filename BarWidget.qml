@@ -182,6 +182,7 @@ Panel {
     if (actionLabel !== "") list.push("action")
     if (online && homeAvailable) list.push("home")
     if (online) list.push("silence")
+    if (online && onlineCount > 0) list.push("wall")
     if (online && cameras.length > 0) list.push("tiles")
     if (recent.length > 0) list.push("events")
     if (online) list.push("settings")
@@ -192,11 +193,30 @@ Panel {
   property int tileIndex: 0
   property int silenceIndex: 0
   property int eventIndex: 0
+  property int wallIndex: 0
+
+  // ------------------------------------------------------------ camera wall
+  readonly property bool wallOpen: service ? service.wallOpen : false
+  readonly property bool motionWall: wallOpen && service !== null && service.wallMode === "motion"
+  readonly property var wallActions: !wallOpen ? ["open", "motion"]
+    : (!motionWall && service && service.wallPages > 1 ? ["prev", "next", "close"] : ["close"])
+  readonly property string screenName: panel.screen ? String(panel.screen.name || "") : ""
+
+  // Opening or paging closes the panel so the wall shows.
+  function runWall(action) {
+    if (!service || !online) return
+    if (action === "close") { service.closeWall(); return }
+    close()
+    if (action === "open") service.openWall(screenName)
+    else if (action === "motion") service.openMotionWall(screenName)
+    else service.stepWall(action === "prev" ? -1 : 1, screenName)
+  }
 
   function clampIndexes() {
     tileIndex = Math.max(0, Math.min(cameras.length - 1, tileIndex))
     silenceIndex = Math.max(0, Math.min(silenceOptions.length - 1, silenceIndex))
     eventIndex = Math.max(0, Math.min(recent.length - 1, eventIndex))
+    wallIndex = Math.max(0, Math.min(wallActions.length - 1, wallIndex))
   }
 
   function ensureCursor() {
@@ -211,6 +231,7 @@ Panel {
     if (name === "tiles") tileIndex = i
     else if (name === "silence") silenceIndex = i
     else if (name === "events") eventIndex = i
+    else if (name === "wall") wallIndex = i
   }
 
   function moveSection(delta) {
@@ -228,6 +249,11 @@ Panel {
     if (!cursorActive) { cursorActive = true; return }
     if (section === "silence") {
       if (dx !== 0) silenceIndex = Math.max(0, Math.min(silenceOptions.length - 1, silenceIndex + dx))
+      else moveSection(dy)
+      return
+    }
+    if (section === "wall") {
+      if (dx !== 0) wallIndex = Math.max(0, Math.min(wallActions.length - 1, wallIndex + dx))
       else moveSection(dy)
       return
     }
@@ -257,6 +283,7 @@ Panel {
     if (section === "action") runAction()
     else if (section === "home") { if (service) service.toggleHome() }
     else if (section === "silence") chooseSilence(silenceOptions[silenceIndex])
+    else if (section === "wall") runWall(wallActions[wallIndex])
     else if (section === "tiles") openCamera(tileIndex)
     else if (section === "events" && recent[eventIndex]) openEvent(recent[eventIndex])
     else if (section === "settings") service.openSetup()
@@ -595,6 +622,57 @@ Panel {
                   onHovered: function(isHovered) { if (isHovered) root.setCursor("silence", index) }
                 }
               }
+            }
+          }
+
+          // ---------- Camera wall ----------
+          Column {
+            visible: root.sections.indexOf("wall") >= 0
+            width: parent.width
+            spacing: Style.spacing.lg
+
+            PanelSectionHeader {
+              text: root.motionWall ? strings.t("wall.motionOpen")
+                : root.wallOpen && root.service
+                ? strings.t("wall.page").arg(root.service.wallPage + 1).arg(root.service.wallPages)
+                : strings.t("wall")
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Row {
+              width: parent.width
+              spacing: Style.spacing.md
+              readonly property real cellWidth: (width - spacing * (root.wallActions.length - 1)) / root.wallActions.length
+
+              Repeater {
+                model: root.wallActions
+                delegate: Button {
+                  required property var modelData
+                  required property int index
+                  width: parent.cellWidth
+                  text: strings.t("wall." + modelData)
+                  bordered: true
+                  enabled: root.service !== null && !root.service.wallBusy
+                  hasCursor: root.cursorActive && root.section === "wall" && root.wallIndex === index
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.bodySmall
+                  onClicked: root.runWall(modelData)
+                  onHovered: function(isHovered) { if (isHovered) root.setCursor("wall", index) }
+                }
+              }
+            }
+
+            Text {
+              visible: text !== ""
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.service ? root.service.wallError : ""
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
             }
           }
 

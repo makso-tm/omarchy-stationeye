@@ -76,5 +76,14 @@
   "events.loadingPercent": "loading %1 %",
   "events.unavailable": "Motion alerts are not coming: %1",
   "tooltip.noAlerts": "no motion alerts",
-  "setup.loading": "Loading the saved settings…"
+  "setup.loading": "Loading the saved settings…",
+  "wall": "CAMERA WALL",
+  "wall.page": "CAMERA WALL · PAGE %1 OF %2",
+  "wall.open": "All cameras",
+  "wall.prev": "Previous",
+  "wall.next": "Next",
+  "wall.close": "Close wall",
+  "wall.motion": "Motion only",
+  "wall.motionOpen": "CAMERA WALL · MOTION",
+  "wall.waiting": "Waiting for motion"
 }

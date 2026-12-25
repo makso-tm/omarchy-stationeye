@@ -196,6 +196,34 @@ with Digest authentication, so no password crosses the network, but the video
 itself is not encrypted: use it at home or over a VPN such as Tailscale or
 WireGuard.
 
+### Camera wall
+
+**All cameras** under Camera wall in the panel shows the live feeds of the online
+cameras in a fixed grid on one monitor, `wallGrid` columns by rows (2x2 by default;
+3x2, 3x3, 4x3 and 4x4 too): one `mpv` window per slot, floating, sized and placed by
+Stationeye, whatever layout your Hyprland uses. An empty slot holds a dark placeholder
+window. The wall opens on the monitor of the bar whose panel you used (the focused
+monitor from a key binding); `wallMonitor` pins it to a monitor by name, such as an
+external display, whenever that one is connected. With more cameras than slots the
+wall shows a page at a time; **Previous** and **Next** in the panel, or `nextWallPage`
+from a key binding, turn the pages. **Close wall** closes every window, and so does
+closing them all yourself. Feeds play without sound and with hardware decoding where
+`mpv` can use it.
+
+**Motion only** fills the same grid with just the cameras recording motion: a camera
+takes a free slot when its motion recording starts and keeps it until `wallLingerSec`
+seconds (30 by default) after the recording ends, unless new motion keeps it longer;
+the other slots wait with a placeholder that says so. Feeds never move between slots.
+With more cameras in motion than slots, those whose motion began last are shown. Muted
+cameras stay off, while silence and Home Mode leave the wall alone, since you opened
+it on purpose. A window you close stays closed until its slot changes.
+
+Surveillance Station sends each feed at its live view stream (see Live video), and
+four 4K streams take about 1 GB of memory and two to three CPU cores to decode. A wall
+is much lighter when the live view stream is a lower one (for example 720p or less);
+that choice also changes what other Surveillance Station clients show. A grid larger
+than 2x2 is only practical with such a stream.
+
 ### Recordings
 
 A finished event in "Recent events" plays its recording in `mpv`; on a camera
@@ -212,6 +240,7 @@ recorded opens the live feed instead.
 omarchy-shell io.github.makso-tm.stationeye toggle        # open or close the panel
 omarchy-shell io.github.makso-tm.stationeye live 3        # live feed: position, id, or name prefix
 omarchy-shell io.github.makso-tm.stationeye latest        # live feed of the latest event's camera
+omarchy-shell io.github.makso-tm.stationeye wall          # camera wall: toggle, open, motion, close, next, prev or status
 omarchy-shell io.github.makso-tm.stationeye silence 60    # silence alerts for 60 minutes (0 = until woken)
 omarchy-shell io.github.makso-tm.stationeye resume        # wake alerts
 omarchy-shell io.github.makso-tm.stationeye toggleSilence # silence until woken, or wake
@@ -233,6 +262,9 @@ o.bind("SUPER + ALT + V", "Latest camera live", { ipc = "io.github.makso-tm.stat
 o.bind("SUPER + ALT + X", "Silence camera alerts", { ipc = "io.github.makso-tm.stationeye.toggleSilence" })
 o.bind("SUPER + ALT + H", "Surveillance Home Mode", { ipc = "io.github.makso-tm.stationeye.toggleHome" })
 o.bind("SUPER + ALT + J", "Replay latest camera event", { ipc = "io.github.makso-tm.stationeye.playLatest" })
+o.bind("SUPER + ALT + W", "Camera wall", { ipc = "io.github.makso-tm.stationeye.toggleWall" })
+o.bind("SUPER + ALT + N", "Next camera wall page", { ipc = "io.github.makso-tm.stationeye.nextWallPage" })
+o.bind("SUPER + ALT + M", "Motion camera wall", { ipc = "io.github.makso-tm.stationeye.toggleMotionWall" })
 ```
 
 Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
@@ -248,6 +280,9 @@ Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
 | `muted` | `[]` | Camera ids that never alert |
 | `homeModeSilences` | `true` | No notifications while Home Mode is on |
 | `eventLog` | `false` | Append events to `~/.local/state/stationeye/events.jsonl` |
+| `wallGrid` | `2x2` | Camera wall grid, columns x rows: `2x2`, `3x2`, `3x3`, `4x3` or `4x4` |
+| `wallMonitor` | `""` | Monitor name to show the camera wall on when connected; empty: the bar's monitor |
+| `wallLingerSec` | `30` | Seconds a camera stays on the motion-only wall after its motion ends (0–600) |
 
 ```bash
 omarchy bar set io.github.makso-tm.stationeye snapshotIntervalSec 5 --json
@@ -275,11 +310,13 @@ In DSM you can then delete the Stationeye account.
 - **Network:** only your NAS. HTTPS (DSM's port, 5001 by default) with the
   certificate pinned: a connection presenting any other certificate is dropped
   before anything is sent; recordings come the same way, only when you play one.
-  RTSP (port 554) from the NAS for live video, started only when you open a camera.
+  RTSP (port 554) from the NAS for live video, started only when you open a camera
+  or the camera wall.
 - **Background processes:** `stationeye watch` (Python), run by the shell while the
   plugin is enabled. It logs in, checks for new recordings every 3 seconds,
   refreshes the camera list and reads Home Mode every 30 seconds, and fetches the stills
-  in view while the panel is open and one for each notification. `mpv`, one per open live feed or recording;
+  in view while the panel is open and one for each notification. `mpv`, one per open
+  live feed, wall feed or recording;
   `notify-send` for each notification.
 - **Files:** `~/.config/stationeye/env` (mode 600); camera stills and the last
   20 notification stills, and recordings while they play, in
@@ -290,7 +327,8 @@ In DSM you can then delete the Stationeye account.
   to the NAS only, and the live stream address to `mpv` on stdin, so neither appears
   in the process list.
 - **Permissions:** No sudo or pkexec is required. Stationeye changes no Omarchy or
-  Hyprland configuration.
+  Hyprland configuration; for the camera wall it floats, sizes and places its own
+  `mpv` windows with `hyprctl dispatch`.
 
 ## Development
 

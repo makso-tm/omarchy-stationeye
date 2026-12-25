@@ -31,7 +31,10 @@
       "recentEvents": 5,
       "muted": [],
       "homeModeSilences": true,
-      "eventLog": false
+      "eventLog": false,
+      "wallGrid": "2x2",
+      "wallMonitor": "",
+      "wallLingerSec": 30
     },
     "schema": [
       {
@@ -74,6 +77,31 @@
         "label": "Event log",
         "description": "Append each event to ~/.local/state/stationeye/events.jsonl (JSON Lines).",
         "defaultValue": false
+      },
+      {
+        "key": "wallGrid",
+        "type": "enum",
+        "label": "Camera wall grid",
+        "options": ["2x2", "3x2", "3x3", "4x3", "4x4"],
+        "description": "Columns x rows of the camera wall; empty slots show a placeholder. Each feed comes at Surveillance Station's live view stream, often 4K, so more than 2x2 needs a lower stream there.",
+        "defaultValue": "2x2"
+      },
+      {
+        "key": "wallMonitor",
+        "type": "string",
+        "label": "Camera wall monitor",
+        "description": "Optional. A monitor name such as DP-1 to show the camera wall on whenever it is connected; empty uses the monitor of the bar that opened it.",
+        "defaultValue": ""
+      },
+      {
+        "key": "wallLingerSec",
+        "type": "integer",
+        "label": "Motion wall linger (seconds)",
+        "description": "How long a camera stays on the motion-only camera wall after its motion recording ends.",
+        "min": 0,
+        "max": 600,
+        "step": 5,
+        "defaultValue": 30
       }
     ]
   },

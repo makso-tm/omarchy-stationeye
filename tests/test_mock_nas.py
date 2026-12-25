@@ -7,6 +7,8 @@ secret-tool (answers with the test password), notify-send, mpv and hyprctl.
 import json
 import os
 import queue
+import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -42,15 +44,33 @@ input=""
 record=$(python3 -c 'import json,sys; print(json.dumps({"argv": sys.argv[3:], "size": sys.argv[1], "stdin": sys.argv[2]}))' "$size" "$input" "$@")
 printf '%s\\n' "$record" >> "$STUB_LOG/mpv"
 echo $$ >> "$STUB_LOG/pids"
+# A wall feed keeps playing until the daemon stops it.
+[ -n "$STUB_MPV_STAY" ] && exec sleep 60
 """,
     "hyprctl": """#!/usr/bin/env bash
 if [ "$1" = clients ]; then
   python3 -c 'import json,sys; print(json.dumps([{"pid": int(p)} for p in open(sys.argv[1]).read().split()]))' "$STUB_LOG/pids" 2>/dev/null || echo '[]'
+elif [ "$1" = monitors ]; then
+  echo '[{"name": "DP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0,
+          "reserved": [0, 30, 0, 0], "focused": true, "activeWorkspace": {"id": 3}}]'
 else
+  python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$STUB_LOG/hyprctl"
   echo ok
 fi
 """,
 }
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A stopped player the daemon has not reaped yet still has a PID.
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][0] != "Z"
+    except OSError:
+        return False
 
 
 def wait_for_records(path, count=1, timeout=5.0):
@@ -281,6 +301,95 @@ class Daemon(unittest.TestCase):
         [run] = self.player_runs()
         self.assertEqual(run["stdin"], "rtsp://stream:key@127.0.0.1:554/7")
         self.assertFalse(any("rtsp://" in a for a in run["argv"]))
+
+    def pids(self):
+        return [int(p) for p in (self.logs / "pids").read_text().split()]
+
+    def test_camera_wall_opens_pages_and_closes(self):
+        """#61: a fixed grid, one player per slot, each placed on the monitor, a page at a time."""
+        for i in range(9, 12):
+            self.nas.state.cameras.append({"id": i, "newName": f"Cam {i}", "status": 1, "enabled": True,
+                                           "vendor": "Test", "model": "C"})
+        self.env["STUB_MPV_STAY"] = "1"
+        self.online()
+        self.expect(lambda m: m["t"] == "cameras", what="cameras")
+        self.send(cmd="wall", action="open", grid=[2, 2], monitors=["HDMI-A-9"])   # not connected
+        shown = self.expect(lambda m: m["t"] == "wall", what="wall")
+        self.assertEqual((shown["open"], shown["page"], shown["pages"], shown["monitor"]), (True, 0, 2, "DP-1"))
+        self.assertEqual(shown["slots"], ["7", "8", "9", "10"])
+        runs = self.player_runs(4)
+        self.assertEqual(sorted(r["stdin"] for r in runs),
+                         sorted(f"rtsp://stream:key@127.0.0.1:554/{i}" for i in (7, 8, 9, 10)))
+        for run in runs:
+            self.assertIn("--hwdec=auto", run["argv"])
+            self.assertFalse(any("rtsp://" in a for a in run["argv"]))
+        # Each window goes to the monitor's workspace, floats, and gets its slot.
+        def moves():
+            return [c for c in self.log_lines("hyprctl") if "window.move({ x =" in c[-1]]
+        self.wait_for(lambda: len(moves()) >= 4, what="placed windows")
+        spots = sorted(tuple(int(v) for v in re.findall(r"[xy] = (\d+)", c[-1])) for c in moves())
+        self.assertEqual(len(set(spots)), 4)
+        self.assertTrue(all(8 <= x < 1920 and 38 <= y < 1080 for x, y in spots), spots)
+        self.assertTrue(any('workspace = "3"' in c[-1] for c in self.log_lines("hyprctl")))
+        first_page = self.pids()
+
+        # The last page: one feed, placeholders in the other three slots.
+        self.send(cmd="wall", action="next", grid=[2, 2], monitors=[])
+        shown = self.expect(lambda m: m["t"] == "wall", what="second page")
+        self.assertEqual((shown["page"], shown["slots"]), (1, ["11", None, None, None]))
+        runs = self.player_runs(8)[4:]
+        self.assertEqual(sum(1 for r in runs if any(a.startswith("av://lavfi:") for a in r["argv"])), 3)
+        self.wait_for(lambda: not any(_alive(pid) for pid in first_page), what="first page stopped")
+        self.send(cmd="wall", action="next", grid=[2, 2], monitors=[])        # wraps around
+        self.assertEqual(self.expect(lambda m: m["t"] == "wall", what="first page")["page"], 0)
+
+        self.send(cmd="wall", action="close")
+        self.assertFalse(self.expect(lambda m: m["t"] == "wall", what="closed")["open"])
+        self.wait_for(lambda: not any(_alive(pid) for pid in self.pids()), what="players stopped")
+
+    def test_motion_wall_keeps_cameras_in_their_slots(self):
+        """#62: empty slots wait with placeholders; a camera with motion takes a free slot
+        and keeps it, and leaves once its recording has ended and the linger is over."""
+        self.env["STUB_MPV_STAY"] = "1"
+        self.online()
+        self.expect(lambda m: m["t"] == "cameras", what="cameras")
+        self.send(cmd="wall", action="motion", grid=[2, 2], monitors=[], linger=0, waiting="Waiting")
+        shown = self.expect(lambda m: m["t"] == "wall", what="motion wall")
+        self.assertEqual((shown["open"], shown["mode"], shown["slots"]), (True, "motion", [None] * 4))
+        placeholders = self.player_runs(4)
+        self.assertTrue(all(any(a.startswith("av://lavfi:") and "text='Waiting'" in a for a in r["argv"])
+                            for r in placeholders))
+
+        now = int(time.time())
+        self.nas.state.add_event(400, 8, now)                       # motion on the Gate camera
+        shown = self.expect(lambda m: m["t"] == "wall" and m.get("cameras"), timeout=15, what="feed joins")
+        self.assertEqual(shown["slots"], ["8", None, None, None])
+        runs = self.player_runs(5)
+        self.assertEqual(runs[4]["stdin"], "rtsp://stream:key@127.0.0.1:554/8")
+
+        self.nas.state.add_event(401, 7, now + 1)                   # then on the Garden camera
+        shown = self.expect(lambda m: m["t"] == "wall" and len(m.get("cameras", [])) == 2, timeout=15,
+                            what="second feed")
+        self.assertEqual(shown["slots"], ["8", "7", None, None])    # 8 stays where it was
+
+        self.nas.state.end_event(400, now + 2)
+        shown = self.expect(lambda m: m["t"] == "wall" and m.get("cameras") == ["7"], timeout=15,
+                            what="first feed leaves")
+        self.assertEqual(shown["slots"], [None, "7", None, None])   # 7 does not move
+        runs = self.player_runs(7)
+        self.assertTrue(any(a.startswith("av://lavfi:") for a in runs[6]["argv"]))   # slot 0 waits again
+        self.assertEqual(len(runs), 7, "the other slots keep their windows")
+
+    def test_camera_wall_reports_closed_when_its_windows_are(self):
+        self.env["STUB_MPV_STAY"] = "1"
+        self.online()
+        self.expect(lambda m: m["t"] == "cameras", what="cameras")
+        self.send(cmd="wall", action="open", grid=[2, 2], monitors=[])
+        self.assertTrue(self.expect(lambda m: m["t"] == "wall", what="wall")["open"])
+        self.player_runs(4)                                         # 2 feeds, 2 placeholders
+        for pid in self.pids():
+            os.kill(pid, signal.SIGTERM)
+        self.assertFalse(self.expect(lambda m: m["t"] == "wall", what="closed by hand")["open"])
 
     def test_plays_a_recording_and_cleans_up(self):
         now = int(time.time())

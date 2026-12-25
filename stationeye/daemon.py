@@ -6,11 +6,14 @@ typed into the connect form. Nothing secret is ever written to stdout.
 
     stdin   {"cmd": "watch", "on": true, "interval": 3, "cameras": ["7", "8"]}
             {"cmd": "live", "camera": "7"}
+            {"cmd": "wall", "action": "open", "grid": [2, 2], "monitors": ["DP-1", "eDP-1"]}
+            ("open" | "motion" | "next" | "prev" | "close"; "motion" also takes
+            "linger" seconds and the "waiting" text of an empty motion wall)
             {"cmd": "snapshot", "camera": "7"}
             {"cmd": "reload"}
             {"cmd": "setup.load"} / {"cmd": "setup.probe", "host": …} / {"cmd": "setup.save", …}
     stdout  {"t": "hello"} {"t": "status"} {"t": "cameras"} {"t": "snapshot"}
-            {"t": "setup"} {"t": "live"} {"t": "log"}
+            {"t": "setup"} {"t": "live"} {"t": "wall"} {"t": "log"}
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import PROTOCOL, VERSION, config, eventlog, playback, keyring, live, net, notify, stills, syno
+from . import PROTOCOL, VERSION, config, eventlog, playback, keyring, live, net, notify, stills, syno, wall
 
 CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-alive)
 EVENT_POLL = 3.0           # seconds between checks for new recordings
@@ -39,6 +42,7 @@ EVENT_IMAGES = 20          # notification stills kept
 LATE_ALERT = 120_000       # ms: an event first seen after it ended still alerts if this recent
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
 SNAPSHOT_WORKERS = 3
+WALL_POLL = 1.0             # seconds between checks whether the wall's windows are still open
 MAX_LINE = 64 * 1024
 MAX_MUTED = 1000           # muted camera ids read from the panel (fits well within MAX_LINE)
 _CAMERA_ID = re.compile(r"^\d{1,9}$")
@@ -82,6 +86,10 @@ class Daemon:
         self.next_refresh = 0.0
         self.backoff = BACKOFF_MIN
         self.players = live.Players()
+        self.wall = wall.Wall()
+        self.wall_lock = threading.Lock()     # one change of the wall at a time
+        self.wall_watched = 0                 # the wall opening whose windows are watched
+        self.wall_options = {"grid": (2, 2), "names": [], "linger": 30.0, "waiting": "Waiting for motion"}
         self.stopping = False
         # Alerts: what the panel wants notified, and the recordings already seen.
         self.event_dir = config.runtime_dir() / "events"
@@ -532,6 +540,8 @@ class Daemon:
                 threading.Thread(target=self.fetch_snapshot, args=(cam,), daemon=True).start()
         elif cmd == "live":
             self.open_live(msg.get("camera"))
+        elif cmd == "wall":
+            self.wall_command(msg)
         elif cmd == "alerts":
             self.set_alerts(msg)
         elif cmd == "play":
@@ -573,6 +583,120 @@ class Daemon:
                 self.out("live", ok=False, camera=cam.id, message=message)
 
         threading.Thread(target=run, daemon=True).start()
+
+    # ------------------------------------------------------------ camera wall
+
+    def wall_command(self, msg: dict) -> None:
+        """open | motion | next | prev | close the wall of live feeds (#61, #62). Opening
+        and paging ask the NAS for stream addresses, so they run off the command thread."""
+        action = msg.get("action")
+        if action == "close":
+            with self.wall_lock:
+                self.wall.close()
+            self.wall_state()
+            return
+        if action not in ("open", "motion", "next", "prev"):
+            return
+        grid = msg.get("grid")
+        try:
+            columns, rows = (max(1, min(wall.MAX_SIDE, int(v))) for v in grid[:2])
+        except (TypeError, ValueError, IndexError):
+            columns, rows = 2, 2
+        try:
+            linger = max(0.0, min(600.0, float(msg.get("linger", 30))))
+        except (TypeError, ValueError):
+            linger = 30.0
+        names = msg.get("monitors")
+        names = [str(n)[:64] for n in names[:4] if isinstance(n, str) and n] if isinstance(names, list) else []
+        waiting = msg.get("waiting")
+        self.wall_options = {"grid": (columns, rows), "names": names, "linger": linger,
+                             "waiting": waiting[:100] if isinstance(waiting, str) else "Waiting for motion"}
+        threading.Thread(target=self.change_wall, args=(action,), daemon=True).start()
+
+    def wall_state(self, message: str = "") -> None:
+        """Tells the panel how the wall stands."""
+        if not self.wall.is_open():
+            self.out("wall", open=False, message=message)
+            return
+        self.out("wall", open=True, mode=self.wall.mode, page=self.wall.page, pages=self.wall.pages,
+                 monitor=self.wall.monitor, cameras=self.wall.shown(), slots=self.wall.slots(),
+                 message=message)
+
+    def motion_slots(self) -> list[str | None]:
+        """The slots of the motion wall: cameras with motion keep their slots, new ones
+        take free slots."""
+        options = self.wall_options
+        columns, rows = options["grid"]
+        cameras = [c for c in list(self.cameras) if c.online]
+        wanted = wall.motion_cameras(list(self.known.values()), self.muted, int(time.time() * 1000),
+                                     options["linger"], columns * rows, [c.id for c in cameras])
+        current = self.wall.slots() if self.wall.mode == "motion" and self.wall.grid == (columns, rows) else []
+        return wall.assign_slots(current, wanted, columns * rows)
+
+    def change_wall(self, action: str) -> None:
+        options = self.wall_options
+        columns, rows = options["grid"]
+        size = columns * rows
+        with self.wall_lock:
+            session = self.session
+            if action in ("next", "prev") and (not self.wall.is_open() or self.wall.mode != "all"):
+                self.wall_state()
+                return
+            cameras = [c for c in list(self.cameras) if c.online]
+            by_id = {c.id: c for c in cameras}
+            try:
+                if not session:
+                    raise RuntimeError("Not connected")
+                if action == "motion":
+                    slots = self.motion_slots()
+                    self.wall.show(session, [by_id.get(c) if c else None for c in slots], (columns, rows),
+                                   options["names"], "motion", options["waiting"])
+                else:
+                    if not cameras:
+                        raise RuntimeError("no camera online")
+                    total = wall.pages(len(cameras), size)
+                    page = 0
+                    if action in ("next", "prev"):
+                        # Wraps around, so one key can cycle through the pages.
+                        page = (self.wall.page + (1 if action == "next" else -1)) % total
+                    slots = wall.page_slots([c.id for c in cameras], page, size)
+                    self.wall.show(session, [by_id.get(c) if c else None for c in slots], (columns, rows),
+                                   options["names"], "all")
+                    self.wall.page, self.wall.pages = page, total
+            except (RuntimeError, net.NetError, syno.ApiError) as err:
+                message = str(err)
+                if isinstance(err, syno.ApiError) and err.code == 105:
+                    message = ("Surveillance Station does not allow this account to open live "
+                               "streams; give it a Manager privilege profile")
+                self.wall_state(message)
+                return
+            self.wall_state()
+            generation = self.wall.generation
+            fresh = generation != self.wall_watched
+            self.wall_watched = generation
+        if fresh:
+            threading.Thread(target=self.watch_wall, args=(generation,), daemon=True).start()
+
+    def follow_motion(self) -> None:
+        """After each check for recordings: lets an open motion wall follow the cameras with
+        motion. Skipped while the wall is being changed; the next check catches up."""
+        if self.wall.mode != "motion" or not self.session or not self.wall.is_open():
+            return
+        if self.motion_slots() == self.wall.slots() or self.wall_lock.locked():
+            return
+        threading.Thread(target=self.change_wall, args=("motion",), daemon=True).start()
+
+    def watch_wall(self, generation: int) -> None:
+        """Reports the wall closed once the user has closed all of its windows by hand."""
+        while not self.stopping:
+            time.sleep(WALL_POLL)
+            with self.wall_lock:
+                if self.wall.generation != generation:
+                    return
+                if not self.wall.is_open():
+                    self.wall.close()
+                    self.wall_state()
+                    return
 
     # ------------------------------------------------------------ recordings
 
@@ -773,6 +897,7 @@ class Daemon:
             self.refresh()
         if self.session and time.monotonic() >= self.next_events:
             self.poll_events()
+            self.follow_motion()
 
     def guarded(self, step, *args) -> None:
         """Runs one step of the loop; a bug in it is reported, and the daemon keeps going
@@ -809,6 +934,8 @@ class Daemon:
             self.guarded(self.tick)
         self.stopping = True
         self.watch_event.set()
+        # The wall's feeds belong to the panel that opened them; none is left behind.
+        self.wall.close()
         if self.session:
             self.session.logout()
         return 0

@@ -4,4 +4,4 @@ VERSION = "0.4.6"
 
 # The JSON-lines protocol between `stationeye watch` and Service.qml. Bump it on any
 # incompatible change so a shell running older QML can say so instead of misbehaving.
-PROTOCOL = 5
+PROTOCOL = 6
