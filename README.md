@@ -96,9 +96,9 @@ omarchy plugin update io.github.makso-tm.stationeye
 3. **Other addresses (optional):** names that reach the same NAS away from home, such
    as a Tailscale name. Each must present the same certificate.
 
-**Save** checks everything against the NAS before saving. To change it later, click
-**NAS settings** at the bottom of the panel. Leave the password empty to keep the
-saved one.
+**Save** checks everything against the NAS before saving. To change it later, open
+**Settings** at the bottom of the panel and choose **Connection…**. Leave the password
+empty to keep the saved one.
 
 You can also set up from a terminal: `bin/stationeye setup` in the plugin folder.
 
@@ -271,6 +271,12 @@ Bind any of these in `~/.config/hypr/bindings.lua`. The `stationeye` command in
 `bin/` offers `setup`, `check`, `snapshot <camera> [file]` and `live <camera>`.
 
 ## Configuration
+
+**Settings** at the bottom of the panel changes every option below (all but the muted
+cameras, which `m` toggles on a camera tile) and leads to the NAS connection form.
+Changes are saved at once and take effect without a restart. Omarchy has no settings
+view of its own for plugin widgets yet; from a terminal or a script, `omarchy bar set`
+changes the same values.
 
 | Setting | Default | Meaning |
 |---|---|---|
