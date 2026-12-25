@@ -170,7 +170,7 @@ Item {
       cmd: "alerts",
       desktop: desktop,
       silenced: silenced || homeQuiet,
-      muted: muted,
+      muted: daemonMutes,
       log: eventLog,
       labels: { motion: strings.t("kind.motion"), event: strings.t("kind.event") }
     })
@@ -502,7 +502,10 @@ Item {
 
   onSnapshotIntervalChanged: if (watching) Qt.callLater(pushWatch)
   onDesktopChanged: Qt.callLater(pushAlerts)
-  onMutedChanged: Qt.callLater(pushAlerts)
+  // Sent again when a mute or the listed cameras change what the daemon must apply (#51).
+  readonly property var daemonMutes: Alerts.daemonMutes(muted, cameras)
+  readonly property string _daemonMutesKey: daemonMutes.join(",")
+  on_DaemonMutesKeyChanged: Qt.callLater(pushAlerts)
   onSilencedChanged: Qt.callLater(pushAlerts)
   onHomeQuietChanged: Qt.callLater(pushAlerts)
   onEventLogChanged: Qt.callLater(pushAlerts)

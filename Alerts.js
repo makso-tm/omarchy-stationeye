@@ -36,6 +36,22 @@ function toggledMutes(muted, id) {
   return list
 }
 
+// The mute list as the daemon gets it: the listed cameras' mutes first, then the rest
+// in saved order. The daemon reads only the first 64, so mutes of cameras no longer
+// listed must never push out a listed camera's (#51); a returning camera moves up.
+function daemonMutes(muted, cameras) {
+  var listed = {}
+  for (var i = 0; i < cameras.length; i++) listed[String(cameras[i].id)] = true
+  var first = [], rest = []
+  for (var j = 0; j < muted.length; j++) {
+    var id = String(muted[j])
+    if (first.indexOf(id) >= 0 || rest.indexOf(id) >= 0) continue
+    if (listed[id]) first.push(id)
+    else rest.push(id)
+  }
+  return first.concat(rest)
+}
+
 function firstCamera(map) {
   for (var id in map) return id
   return ""

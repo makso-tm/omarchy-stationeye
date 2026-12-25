@@ -41,6 +41,21 @@ const back = Alerts.toggledMutes(Alerts.toggledMutes(["8"], "7"), "7")
 assert.strictEqual(list(back), list(["8"]))
 assert.strictEqual(JSON.stringify(Alerts.alertingCameras({ "201": { camera: "8" } }, back)), JSON.stringify({}))
 
+// The daemon reads only the first 64 mutes: the listed cameras' mutes go first, so 64
+// mutes of cameras no longer listed never hide a listed camera's (#51).
+const absent = Array.from({ length: 64 }, (_, i) => String(1000 + i))
+const cams = (...ids) => ids.map((id) => ({ id: id }))
+const sent = Alerts.daemonMutes(Alerts.toggledMutes(absent, "7"), cams("7", "8"))
+assert.strictEqual(sent[0], "7")
+assert.strictEqual(sent.slice(0, 64).indexOf("7"), 0)
+assert.strictEqual(sent.length, 65)                      // nothing saved is dropped
+// A returning camera moves up and is applied again.
+const returned = Alerts.daemonMutes(Alerts.toggledMutes(absent, "7"), cams("7", "1063"))
+assert.strictEqual(list(returned.slice(0, 2)), list(["1063", "7"]))
+// Saved order within each group, numbers as strings, duplicates once.
+assert.strictEqual(list(Alerts.daemonMutes(["9", 8, "7", "8"], cams("7", 8))), list(["8", "7", "9"]))
+assert.strictEqual(list(Alerts.daemonMutes([], cams("7"))), list([]))
+
 // The tooltip reports an event outage in every online state, also during an alert (#26).
 const label = (key) => "<" + key + ">"
 const base = { online: true, alerting: false, unseen: 0, silenced: false, homeOn: false, eventError: "" }
