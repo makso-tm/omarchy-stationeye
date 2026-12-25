@@ -273,7 +273,7 @@ class Daemon:
         if missing:
             # A short page is the whole list: nothing older to look through.
             self.check_older(session, missing, sent if sent >= limit else None, now)
-        self.trim_known()
+        self.trim_known(listed)
         self.seeded = True
 
     def cert_mismatch(self, err: net.CertMismatch) -> None:
@@ -282,14 +282,16 @@ class Daemon:
         self.status("cert", f"Not your NAS: {err}")
         self.next_refresh = self.next_events = float("inf")
 
-    def trim_known(self) -> None:
+    def trim_known(self, listed: set[str]) -> None:
         """Forgets the oldest finished events past KNOWN_EVENTS. A running recording stays
-        until its end is seen, however old (#50)."""
+        until its end is seen, however old (#50), and so does an event on the page just
+        read, which would otherwise come back as new on the next check; the history may
+        then stay over the limit for a while."""
         excess = len(self.known) - KNOWN_EVENTS
         for event_id in list(self.known):
             if excess <= 0:
                 break
-            if not self.known[event_id].recording:
+            if not self.known[event_id].recording and event_id not in listed:
                 del self.known[event_id]
                 excess -= 1
 

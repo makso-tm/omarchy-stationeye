@@ -163,6 +163,21 @@ class Polling(unittest.TestCase):
         [end] = self.ends()
         self.assertEqual(end["end"], 1_500_000)
 
+    def test_finished_event_on_the_page_is_not_trimmed_while_running_ones_fill_it(self):
+        # With KNOWN_EVENTS running recordings tracked, a new finished event on the page
+        # must not be forgotten and reported again on the next check.
+        for i in range(daemon.KNOWN_EVENTS):
+            self.d.known[str(10_000 + i)] = syno.Event(str(10_000 + i), "7", "motion", 2000, 0, True)
+        self.d.seeded = True
+        running = [raw(10_000 + i, 7, 258, True, start=2) for i in range(daemon.KNOWN_EVENTS)]
+        page = [raw(3, 8, 258, False, start=3000, stop=3010)] + running[:daemon.EVENT_PAGE - 1]
+        older = [running[daemon.EVENT_PAGE - 1:][n:n + daemon.OLDER_PAGE]
+                 for n in range(0, daemon.KNOWN_EVENTS, daemon.OLDER_PAGE)]
+        self.poll(*page, older=older)
+        self.poll(*page, older=older)
+        self.assertEqual(len(self.ends("3")), 1)
+        self.assertIn("3", self.d.known)
+
     def test_certificate_change_on_an_older_page_stops_like_on_the_first(self):
         self.poll(raw(2, 7, 258, True))
         self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=net.CertMismatch("ab" * 32))
