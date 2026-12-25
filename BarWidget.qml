@@ -32,6 +32,9 @@ Panel {
   readonly property var cameras: service ? service.cameras : []
   readonly property var snapshots: service ? service.snapshots : ({})
   readonly property bool setupOpen: service ? service.setupOpen : false
+  // The settings view (#67), per panel; the connect form opens over it.
+  property bool settingsOpen: false
+  readonly property bool formOpen: setupOpen || settingsOpen
   readonly property int onlineCount: service ? service.onlineCount : 0
   readonly property bool problem: ["missing", "outdated", "offline", "auth", "cert"].indexOf(status) >= 0
   readonly property var recent: service ? service.recent : []
@@ -74,7 +77,7 @@ Panel {
   readonly property string statusTitle: online ? "" : strings.t("status." + status)
 
   readonly property string actionLabel: {
-    if (setupOpen) return ""
+    if (formOpen) return ""
     switch (status) {
     case "outdated":
     case "missing": return strings.t("action.restart")
@@ -148,7 +151,7 @@ Panel {
   // The cameras whose tiles are in view, so the daemon refreshes only those (#60). Sent a
   // moment after scrolling settles; nothing while the tiles are hidden.
   function shownCameraIds() {
-    if (!opened || setupOpen || sections.indexOf("tiles") < 0 || !panelFlick || panelFlick.height <= 0) return []
+    if (!opened || formOpen || sections.indexOf("tiles") < 0 || !panelFlick || panelFlick.height <= 0) return []
     var shown = ShownTiles.indices(cameras.length, columns, tileGrid.y, Math.round(tileWidth * 9 / 16),
                                    gridGap, panelFlick.contentY, panelFlick.contentY + panelFlick.height)
     return shown.map(function(i) { return cameras[i].id })
@@ -178,14 +181,14 @@ Panel {
 
   readonly property var sections: {
     var list = []
-    if (setupOpen) return list
+    if (formOpen) return list
     if (actionLabel !== "") list.push("action")
     if (online && homeAvailable) list.push("home")
     if (online) list.push("silence")
     if (online && onlineCount > 0) list.push("wall")
     if (online && cameras.length > 0) list.push("tiles")
     if (recent.length > 0) list.push("events")
-    if (online) list.push("settings")
+    if (status !== "starting") list.push("settings")
     return list
   }
   property bool cursorActive: false
@@ -286,7 +289,7 @@ Panel {
     else if (section === "wall") runWall(wallActions[wallIndex])
     else if (section === "tiles") openCamera(tileIndex)
     else if (section === "events" && recent[eventIndex]) openEvent(recent[eventIndex])
-    else if (section === "settings") service.openSetup()
+    else if (section === "settings") settingsOpen = true
   }
 
   function chooseSilence(option) {
@@ -338,8 +341,11 @@ Panel {
       panelFlick.contentY = Math.min(panelFlick.contentHeight - panelFlick.height, p.y + item.height - panelFlick.height)
   }
 
+  readonly property Item focusItem: setupOpen ? setupForm.initialFocusItem
+    : (settingsOpen ? settingsForm.initialFocusItem : keyCatcher)
+
   function focusContent() {
-    Qt.callLater(function() { (setupOpen ? setupForm.initialFocusItem : keyCatcher).forceActiveFocus() })
+    Qt.callLater(function() { root.focusItem.forceActiveFocus() })
   }
 
   implicitWidth: button.implicitWidth
@@ -349,10 +355,15 @@ Panel {
     if (service) service.setWatching(watchKey, opened)
     scheduleShown()
     Qt.callLater(measureNonGrid)
-    if (!opened) return
+    if (!opened) { settingsOpen = false; return }
     cursorActive = false
     if (panelFlick) panelFlick.contentY = 0
     focusContent()
+  }
+  onSettingsOpenChanged: {
+    if (opened) focusContent()
+    if (panelFlick) panelFlick.contentY = 0
+    scheduleShown()
   }
   onSetupOpenChanged: {
     if (opened) focusContent()
@@ -392,14 +403,14 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: root.setupOpen ? setupForm.initialFocusItem : keyCatcher
+    focusTarget: root.focusItem
     contentWidth: panel.fittedContentWidth(root.panelWidth + root.panelChrome)
     contentHeight: panel.fittedContentHeight(column.implicitHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      blocked: root.setupOpen
+      blocked: root.formOpen
       onMoveRequested: function(dx, dy) { root.moveCursor(dx, dy) }
       // Enter with no cursor yet goes straight to the fix when there is one.
       onActivateRequested: {
@@ -474,6 +485,18 @@ Panel {
             urgent: root.urgent
             fontFamily: root.fontFamily
             onCloseRequested: root.close()
+          }
+
+          SettingsForm {
+            id: settingsForm
+            visible: root.settingsOpen && !root.setupOpen
+            width: parent.width
+            service: root.service
+            strings: strings
+            foreground: root.foreground
+            dim: root.dim
+            fontFamily: root.fontFamily
+            onCloseRequested: root.settingsOpen = false
           }
 
           // ---------- Not connected: what's wrong and the one thing that fixes it ----------
@@ -695,7 +718,7 @@ Panel {
           }
 
           Text {
-            visible: !root.setupOpen && root.online && root.cameras.length === 0
+            visible: !root.formOpen && root.online && root.cameras.length === 0
             width: parent.width
             textFormat: Text.PlainText
             text: strings.t("cameras.none")
@@ -706,7 +729,7 @@ Panel {
           }
 
           Text {
-            visible: !root.setupOpen && root.service !== null && root.service.liveError !== ""
+            visible: !root.formOpen && root.service !== null && root.service.liveError !== ""
             width: parent.width
             textFormat: Text.PlainText
             text: root.service ? root.service.liveError : ""
@@ -718,7 +741,7 @@ Panel {
 
           // Outside the events section: it shows even when no event has been read yet.
           Text {
-            visible: !root.setupOpen && root.online && root.service !== null && root.service.eventError !== ""
+            visible: !root.formOpen && root.online && root.service !== null && root.service.eventError !== ""
             width: parent.width
             textFormat: Text.PlainText
             text: root.service ? strings.t("events.unavailable").arg(root.service.eventError) : ""
@@ -759,7 +782,7 @@ Panel {
             foreground: root.dim
             fontFamily: root.fontFamily
             fontSize: Style.font.caption
-            onClicked: if (root.service) root.service.openSetup()
+            onClicked: root.settingsOpen = true
             onHovered: function(isHovered) { if (isHovered) root.setCursor("settings", 0) }
           }
         }

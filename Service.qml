@@ -5,6 +5,7 @@ import qs.Commons
 import "Alerts.js" as Alerts
 import "SetupLoad.js" as SetupLoad
 import "Protocol.js" as Protocol
+import "Settings.js" as Settings
 
 // The long-lived half of the plugin. Runs `stationeye watch` (Python, straight from this
 // folder), mirrors its JSON-lines stream into bindable state, and passes the panel's
@@ -191,6 +192,16 @@ Item {
     for (var k in settings) if (k !== "id") next[k] = settings[k]
     for (var p in patch) next[p] = patch[p]
     shell.updateEntryInline(pluginId, next)
+  }
+
+  // One setting from the panel's settings view (#67), within the schema's limits.
+  function setSetting(key, value) {
+    var c = Settings.clean(key, value)
+    if (!c.ok) return false
+    var patch = {}
+    patch[key] = c.value
+    updateSettings(patch)
+    return true
   }
 
   function toggleMuted(id) {
