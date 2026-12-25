@@ -47,7 +47,7 @@ class EventDeadlines(Harness):
         now = 0.0
         first_session = mock.Mock()
         restored_session = mock.Mock()
-        restored_session.events.return_value = []
+        restored_session.events_page.return_value = ([], 0)
         self.d.session = first_session
         self.d.next_refresh = daemon.CAMERA_REFRESH
         self.d.next_events = daemon.EVENT_POLL
@@ -87,7 +87,7 @@ class EventDeadlines(Harness):
             self.assertEqual(self.d.run(), 0)
 
         self.assertEqual(waits, [daemon.EVENT_POLL, 3600, daemon.EVENT_POLL, daemon.EVENT_POLL])
-        self.assertEqual(restored_session.events.call_count, 2)
+        self.assertEqual(restored_session.events_page.call_count, 2)
 
 
 class SetupSave(Harness):

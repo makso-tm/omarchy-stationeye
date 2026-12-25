@@ -387,11 +387,14 @@ class Session:
             raise err
         raise AssertionError("unreachable")
 
-    def events(self, limit: int = 30) -> list[Event]:
-        """The newest recordings, newest first."""
-        data = self.call("SYNO.SurveillanceStation.Event", "List", offset=0, limit=limit)
+    def events_page(self, limit: int, offset: int = 0) -> tuple[list[Event], int]:
+        """Recordings newest first, skipping the newest `offset`, and how many entries the
+        NAS sent (unreadable ones included), so a caller can tell the list's end from a
+        bad entry."""
+        data = self.call("SYNO.SurveillanceStation.Event", "List", offset=offset, limit=limit)
         raw = data.get("events") if isinstance(data.get("events"), list) else []
-        return [e for e in (parse_event(r) for r in raw[:limit]) if e is not None]
+        raw = raw[:limit]
+        return [e for e in (parse_event(r) for r in raw) if e is not None], len(raw)
 
     def live_path_list(self, camera_id: str) -> list[dict]:
         for attempt in (1, 2):

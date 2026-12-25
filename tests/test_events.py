@@ -45,8 +45,22 @@ class Polling(unittest.TestCase):
         self.alerts = []
         self.d.alert = lambda ev: self.alerts.append(ev.id)
 
-    def poll(self, *events):
-        self.d.session.events.return_value = [syno.parse_event(r) for r in events]
+    def poll(self, *events, older=None):
+        """One check: `events` is the newest page; `older` the pages further back, as the
+        NAS would send them, or an exception the NAS answers with when asked for them."""
+        pages = {0: list(events)}
+        at = len(events)
+        for older_page in older if isinstance(older, list) else []:
+            pages[at] = older_page
+            at += len(older_page)
+
+        def page(limit, offset=0):
+            if offset and isinstance(older, Exception):
+                raise older
+            raw_page = pages.get(offset, [])
+            return [syno.parse_event(r) for r in raw_page], len(raw_page)
+
+        self.d.session.events_page.side_effect = page
         self.d.poll_events()
 
     def events(self):
@@ -81,6 +95,57 @@ class Polling(unittest.TestCase):
         self.poll(raw(2, 7, 258, True))
         self.poll(raw(3, 8, 1, True))
         self.assertEqual(self.events()[-1]["phase"], "end")
+
+    # #44: a full newest page that leaves out a running recording only means newer ones
+    # pushed it down. Continuous recordings from camera 8 fill the pages here.
+    @staticmethod
+    def filler(first, count):
+        return [raw(first + i, 8, 1, False, start=5000 - i, stop=5001 - i) for i in range(count)]
+
+    def ends(self, event_id="2"):
+        return [m for m in self.events() if m["id"] == event_id and m["phase"] == "end"]
+
+    def test_running_recording_pushed_down_stays_running(self):
+        self.poll(raw(2, 7, 258, True))
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[raw(2, 7, 258, True)]])
+        self.assertEqual(self.ends(), [])
+        self.assertTrue(self.d.known["2"].recording)
+        offsets = [c.args[1] if len(c.args) > 1 else 0
+                   for c in self.d.session.events_page.call_args_list[1:]]
+        self.assertEqual(offsets, [0, daemon.EVENT_PAGE])
+        # The next check finds it there again: still running, still no end.
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[raw(2, 7, 258, True)]])
+        self.assertEqual(self.ends(), [])
+
+    def test_pushed_down_recording_ends_once_with_the_nas_end_time(self):
+        self.poll(raw(2, 7, 258, True))
+        finished = raw(2, 7, 258, False, start=1000, stop=1500)
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[finished]])
+        [end] = self.ends()
+        self.assertEqual(end["end"], 1_500_000)
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[[finished]])
+        self.assertEqual(len(self.ends()), 1)
+
+    def test_running_recording_stays_while_older_pages_fail(self):
+        self.poll(raw(2, 7, 258, True))
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=syno.ApiError("SYNO.SurveillanceStation.Event", 117, "busy"))
+        self.assertEqual(self.ends(), [])
+        self.assertTrue(self.d.known["2"].recording)
+
+    def test_running_recording_missing_from_the_whole_list_ends(self):
+        self.poll(raw(2, 7, 258, True))
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=[self.filler(2000, 5)])
+        self.assertEqual(len(self.ends()), 1)
+        self.assertFalse(self.d.known["2"].recording)
+
+    def test_running_recording_beyond_the_pages_looked_through_ends(self):
+        self.poll(raw(2, 7, 258, True))
+        older = [self.filler(2000 + n * daemon.OLDER_PAGE, daemon.OLDER_PAGE)
+                 for n in range(daemon.OLDER_PAGES + 1)]
+        self.poll(*self.filler(1000, daemon.EVENT_PAGE), older=older)
+        self.assertEqual(len(self.ends()), 1)
+        # The first check, then the newest page and OLDER_PAGES older ones.
+        self.assertEqual(self.d.session.events_page.call_count, 2 + daemon.OLDER_PAGES)
 
 
 class Filtering(unittest.TestCase):
