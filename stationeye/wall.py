@@ -148,6 +148,36 @@ class Wall:
         self.monitor = ""
         self.workspace = None   # the workspace the wall's windows are on
         self.generation = 0     # counts openings and closings, for whoever watches the wall
+        # Every player started and not yet stopped, also those a change is starting or
+        # about to replace; shutdown() stops them all, and any started later (#90).
+        self._players: set[subprocess.Popen] = set()
+        self._final = False
+
+    def _track(self, process: subprocess.Popen) -> subprocess.Popen:
+        """Records a player just started; after shutdown() stops it and gives up the change."""
+        with self._lock:
+            self._players = {p for p in self._players if p.poll() is None}
+            if self._final:
+                _stop(process)
+                raise RuntimeError("the daemon is stopping")
+            self._players.add(process)
+        return process
+
+    def _forget(self, process: subprocess.Popen) -> None:
+        _stop(process)
+        with self._lock:
+            self._players.discard(process)
+
+    def shutdown(self) -> None:
+        """For a stopping daemon: stops every player the wall started, also those in a
+        change still under way, and every one a change starts from now on (#90)."""
+        with self._lock:
+            self._final = True
+            players = self._players | {w for w in self._windows if w is not None}
+            for process in players:
+                _stop(process)
+            self._players = set()
+            self._slots, self._windows, self._dismissed, self.mode = [], [], set(), ""
 
     def show(self, session: syno.Session, slots: list[syno.Camera | None], grid: tuple[int, int],
              names: list[str], mode: str, waiting: str = "", relocate: bool = True) -> None:
@@ -195,11 +225,12 @@ class Wall:
         try:
             for i in todo:
                 cam = slots[i]
-                started[i] = (live.open_player(urls[i], f"{cam.name} · Stationeye wall", WALL_ARGS)
-                              if cam is not None else start_placeholder(waiting))
+                started[i] = self._track(
+                    live.open_player(urls[i], f"{cam.name} · Stationeye wall", WALL_ARGS)
+                    if cam is not None else start_placeholder(waiting))
         except RuntimeError:
             for process in started.values():
-                _stop(process)
+                self._forget(process)
             raise
         windows = [old_windows[i] if keep[i] else started.get(i) for i in range(len(ids))]
         with self._lock:
@@ -220,7 +251,7 @@ class Wall:
                                      daemon=True).start()
         for process in previous:
             if process is not None and process not in windows:
-                _stop(process)
+                self._forget(process)
 
     def slots(self) -> list[str | None]:
         with self._lock:
@@ -240,6 +271,7 @@ class Wall:
             # close short leaves a window no one tracks (#84). Stopping only signals it.
             for process in windows:
                 _stop(process)
+            self._players.difference_update(windows)
             self._slots, self._windows, self._dismissed, self.mode = [], [], set(), ""
             if windows:
                 self.generation += 1
