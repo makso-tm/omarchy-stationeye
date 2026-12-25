@@ -1007,9 +1007,10 @@ class Daemon:
             pass
 
     def stopper(self, read_end: int) -> None:
-        """Waits for a stop asked by a signal; then closes the wall's windows and ends the
-        process. The main thread may sit in a NAS request for seconds and is not waited for;
-        the session is left to expire, as when a signal ended 0.4.x."""
+        """Waits for a stop asked by a signal; then stops every wall player, also those of a
+        change still under way (#90), tries to log out within the session's short logout
+        timeout, and ends the process. The main thread may sit in a NAS request for seconds
+        and is not waited for."""
         try:
             os.read(read_end, 1)
         except OSError:
@@ -1017,9 +1018,12 @@ class Daemon:
         self.stopping = True
         self.watch_event.set()
         try:
-            if self.wall_lock.acquire(timeout=WALL_STOP_WAIT):
-                self.wall_lock.release()
-            self.wall.close()
+            self.wall.shutdown()
+            session = self.session
+            if session:
+                session.logout()
+        except Exception:
+            pass
         finally:
             os._exit(0)
 
@@ -1067,7 +1071,7 @@ class Daemon:
         # change in flight finishes first (or gives up), then closes what it started (#72).
         if self.wall_lock.acquire(timeout=WALL_STOP_WAIT):
             self.wall_lock.release()
-        self.wall.close()
+        self.wall.shutdown()
         if self.session:
             self.session.logout()
 

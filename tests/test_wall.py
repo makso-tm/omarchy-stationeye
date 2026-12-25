@@ -281,6 +281,7 @@ class DaemonRaces(unittest.TestCase):
         request (here holding the command queue's lock too). Runs in a child with a
         timeout, in the runtime folder this test made (#86)."""
         import os
+        import select
         import signal
         import subprocess
         import sys
@@ -290,7 +291,7 @@ class DaemonRaces(unittest.TestCase):
             from stationeye import daemon
             d = daemon.Daemon(daemon.Out(io.StringIO()), Path(os.environ["XDG_RUNTIME_DIR"]) / "env")
             class Wall:
-                def close(self):
+                def shutdown(self):
                     print("closed", flush=True)
             d.wall = Wall()
             def stuck():
@@ -308,6 +309,10 @@ class DaemonRaces(unittest.TestCase):
         proc = subprocess.Popen([sys.executable, "-c", child], cwd=root, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
         try:
+            # Bounded, so a child stuck before it is ready fails the test instead of
+            # hanging the suite (#91).
+            ready, _, _ = select.select([proc.stdout], [], [], 10)
+            self.assertTrue(ready, "the child never got ready")
             self.assertEqual(proc.stdout.readline().strip(), "waiting")
             proc.send_signal(signal.SIGTERM)
             out, err = proc.communicate(timeout=5)
@@ -320,6 +325,42 @@ class DaemonRaces(unittest.TestCase):
 
 
 class ClosingTheWall(unittest.TestCase):
+    def test_shutdown_stops_the_players_of_a_change_under_way(self):
+        """#90: a page change that has swapped in the new page but not yet stopped the old
+        one, or is still starting players, leaves nothing running after shutdown."""
+        import threading
+        old = [FakePlayer() for _ in range(4)]
+        w = wall.Wall()
+        w._slots, w._windows, w._players = ["1", "2", "3", "4"], list(old), set(old)
+        w.grid, w.mode, w.monitor, w.workspace = (2, 2), "all", "eDP-1", 1
+        gate, reached, late = threading.Event(), threading.Event(), []
+
+        def slow_player(*args, **kwargs):
+            process = FakePlayer()
+            late.append(process)
+            reached.set()
+            gate.wait(5)                                   # a slow start, mid-change
+            return process
+
+        cams = [syno.Camera(str(i), f"C{i}", True, True, 1) for i in range(5, 9)]
+        with mock.patch.object(wall, "monitors", lambda: [monitor("eDP-1", focused=True, workspace=1)]), \
+             mock.patch.object(wall, "title_bar", lambda: 0), \
+             mock.patch.object(wall.live, "stream_url", lambda session, cam: "rtsp://x"), \
+             mock.patch.object(wall.live, "open_player", slow_player), \
+             mock.patch.object(wall, "place", lambda *a: None):
+            errors = []
+            worker = threading.Thread(target=lambda: errors.append(
+                _raises(lambda: w.show(None, cams, (2, 2), [], "all", relocate=False))))
+            worker.start()
+            self.assertTrue(reached.wait(5))
+            w.shutdown()                                   # the signal arrives now
+            gate.set()
+            worker.join(5)
+        self.assertEqual(errors, [RuntimeError])
+        self.assertTrue(all(p.stopped for p in old + late))
+        self.assertFalse(w.is_open())
+
+
     def test_a_close_cut_short_leaves_the_rest_tracked(self):
         """#84: players are forgotten only after they were stopped, so a close that is cut
         short leaves the others for the next close."""
@@ -334,6 +375,14 @@ class ClosingTheWall(unittest.TestCase):
         self.assertTrue(w.close())
         self.assertTrue(all(p.stopped for p in players))
         self.assertFalse(w.is_open())
+
+
+def _raises(call):
+    try:
+        call()
+    except Exception as err:
+        return type(err)
+    return None
 
 
 class FakePlayer:
