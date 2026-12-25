@@ -15,6 +15,7 @@ import time
 import unittest
 from pathlib import Path
 
+from stationeye import daemon
 from tests import mock_nas
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -225,6 +226,29 @@ class Daemon(unittest.TestCase):
         end = self.expect(lambda m: m["t"] == "event" and m["id"] == "101", what="end")
         self.assertEqual((end["phase"], end["end"]), ("end", (now + 20) * 1000))
         self.assertEqual(len(self.log_lines("notify")), 1)
+
+    def test_running_recording_pushed_off_the_newest_page_keeps_running(self):
+        # #44: thirty newer recordings push a running one to 31st place.
+        now = int(time.time())
+        self.online()
+        self.nas.state.add_event(101, 8, now)
+        self.expect(lambda m: m["t"] == "event" and m["id"] == "101", what="start")
+        for i in range(daemon.EVENT_PAGE):
+            self.nas.state.add_event(300 + i, 7, now + 1 + i, recording=False, stop=now + 2 + i, label=1)
+        self.nas.state.event_offsets.clear()
+        deadline = time.monotonic() + 3 * daemon.EVENT_POLL
+        while time.monotonic() < deadline:
+            try:
+                msg = self.lines.get(timeout=max(0.05, deadline - time.monotonic()))
+            except queue.Empty:
+                continue
+            self.assertFalse(msg["t"] == "event" and msg["id"] == "101", msg)
+        # It was looked up further back, not ended.
+        self.assertIn(daemon.EVENT_PAGE, self.nas.state.event_offsets)
+        # The NAS reports it finished: one end, with the NAS's end time.
+        self.nas.state.end_event(101, now + 40)
+        end = self.expect(lambda m: m["t"] == "event" and m["id"] == "101", what="end")
+        self.assertEqual((end["phase"], end["end"]), ("end", (now + 40) * 1000))
 
     def test_muted_and_silenced_cameras_do_not_notify(self):
         self.online()

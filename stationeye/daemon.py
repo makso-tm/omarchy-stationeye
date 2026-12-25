@@ -31,6 +31,8 @@ CAMERA_REFRESH = 30.0      # seconds between camera list refreshes (also a keep-
 EVENT_POLL = 3.0           # seconds between checks for new recordings
 EVENT_BACKOFF_MAX = 60.0   # seconds: longest wait between event checks that keep failing
 EVENT_PAGE = 30            # recordings asked for per check
+OLDER_PAGE = 100           # recordings per page when looking for a running one further back
+OLDER_PAGES = 5            # pages looked through before a missing running recording counts as ended
 HISTORY = 20               # past alerts sent to the panel after connecting
 KNOWN_EVENTS = 400
 EVENT_IMAGES = 20          # notification stills kept
@@ -218,7 +220,8 @@ class Daemon:
             return
         try:
             # Continuous recordings fill most of a page; look further back the first time.
-            events = session.events(EVENT_PAGE if self.seeded else 100)
+            limit = EVENT_PAGE if self.seeded else 100
+            events, sent = session.events_page(limit)
         except net.CertMismatch as err:
             self.session = None
             self.status("cert", f"Not your NAS: {err}")
@@ -266,15 +269,47 @@ class Daemon:
                     self.alert(ev)
             elif before.recording and not ev.recording:
                 self.emit_event(ev, "end")
-        # A recording still running when it dropped off the page has ended by now.
-        for ev in list(self.known.values()):
-            if ev.recording and ev.id not in listed:
-                ended = syno.Event(ev.id, ev.camera, ev.kind, ev.start, now, False)
-                self.known[ev.id] = ended
-                self.emit_event(ended, "end")
+        # A recording still running when it dropped off the page may only have been pushed
+        # down by newer ones: ask the NAS how it stands before ending it (#44).
+        missing = {ev.id for ev in self.known.values() if ev.recording and ev.id not in listed}
+        if missing:
+            # A short page is the whole list: nothing older to look through.
+            self.check_older(session, missing, sent if sent >= limit else None, now)
         while len(self.known) > KNOWN_EVENTS:
             self.known.pop(next(iter(self.known)))
         self.seeded = True
+
+    def check_older(self, session: syno.Session, missing: set[str], offset: int | None,
+                    now: int) -> None:
+        """Looks further back, from `offset` on, for running recordings the newest page left
+        out (#44). One the NAS reports finished ends with its own end time; one still
+        recording stays running. One no longer listed (deleted, or further back than
+        OLDER_PAGES pages) has ended. offset None: the list has nothing further back."""
+        pages = 0
+        while missing and offset is not None:
+            if pages == OLDER_PAGES:
+                self.log(f"events: {len(missing)} running recording(s) not among the newest "
+                         f"{offset}; counted as ended")
+                break
+            try:
+                page, sent = session.events_page(OLDER_PAGE, offset)
+            except (net.NetError, syno.ApiError) as err:
+                # Unknown: they stay running, and the next check asks again.
+                self.log(f"events: cannot check older recordings: {err}")
+                return
+            pages += 1
+            for ev in page:
+                if ev.id in missing:
+                    missing.discard(ev.id)
+                    self.known[ev.id] = ev
+                    if not ev.recording:
+                        self.emit_event(ev, "end")
+            offset = offset + sent if sent >= OLDER_PAGE else None
+        for event_id in missing:
+            ev = self.known[event_id]
+            ended = syno.Event(ev.id, ev.camera, ev.kind, ev.start, now, False)
+            self.known[event_id] = ended
+            self.emit_event(ended, "end")
 
     def alert(self, ev: syno.Event) -> None:
         if not self.desktop or self.silenced or ev.camera in self.muted:

@@ -74,6 +74,7 @@ class State:
         self.errors: dict[tuple[str, str], int] = {}   # (api, method) -> error code, once
         self.failing: dict[tuple[str, str], int] = {}  # (api, method) -> error code, until cleared
         self.calls: list[tuple[str, str]] = []
+        self.event_offsets: list[int] = []  # offset of each Event.List request
         self.logouts: list[str] = []        # session ids logged out
         self.logout_delay = 0.0
 
@@ -181,8 +182,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def Event_List(self, form):
         limit = int(form.get("limit", 30))
+        offset = int(form.get("offset", 0))
         with self.server.state.lock:
-            return self.ok({"events": [dict(e) for e in self.server.state.events[:limit]]})
+            self.server.state.event_offsets.append(offset)
+            page = self.server.state.events[offset:offset + limit]
+            return self.ok({"events": [dict(e) for e in page]})
 
     def HomeMode_GetInfo(self, form):
         return self.ok({"on": self.server.state.home})
