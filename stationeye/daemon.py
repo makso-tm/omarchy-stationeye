@@ -6,8 +6,9 @@ typed into the connect form. Nothing secret is ever written to stdout.
 
     stdin   {"cmd": "watch", "on": true, "interval": 3}
             {"cmd": "live", "camera": "7"}
-            {"cmd": "wall", "action": "open", "perPage": 4, "monitors": ["DP-1", "eDP-1"]}
-            ("open" | "next" | "prev" | "close")
+            {"cmd": "wall", "action": "open", "grid": [2, 2], "monitors": ["DP-1", "eDP-1"]}
+            ("open" | "motion" | "next" | "prev" | "close"; "motion" also takes
+            "linger" seconds and the "waiting" text of an empty motion wall)
             {"cmd": "snapshot", "camera": "7"}
             {"cmd": "reload"}
             {"cmd": "setup.load"} / {"cmd": "setup.probe", "host": …} / {"cmd": "setup.save", …}
@@ -84,6 +85,8 @@ class Daemon:
         self.players = live.Players()
         self.wall = wall.Wall()
         self.wall_lock = threading.Lock()     # one change of the wall at a time
+        self.wall_watched = 0                 # the wall opening whose windows are watched
+        self.wall_options = {"grid": (2, 2), "names": [], "linger": 30.0, "waiting": "Waiting for motion"}
         self.stopping = False
         # Alerts: what the panel wants notified, and the recordings already seen.
         self.event_dir = config.runtime_dir() / "events"
@@ -557,51 +560,104 @@ class Daemon:
     # ------------------------------------------------------------ camera wall
 
     def wall_command(self, msg: dict) -> None:
-        """open | next | prev | close the wall of live feeds (#61). Opening and paging ask
-        the NAS for stream addresses, so they run off the command thread."""
+        """open | motion | next | prev | close the wall of live feeds (#61, #62). Opening
+        and paging ask the NAS for stream addresses, so they run off the command thread."""
         action = msg.get("action")
         if action == "close":
             with self.wall_lock:
                 self.wall.close()
-            self.out("wall", open=False)
+            self.wall_state()
             return
-        if action not in ("open", "next", "prev"):
+        if action not in ("open", "motion", "next", "prev"):
             return
+        grid = msg.get("grid")
         try:
-            per_page = max(1, min(16, int(msg.get("perPage", 4))))
+            columns, rows = (max(1, min(wall.MAX_SIDE, int(v))) for v in grid[:2])
+        except (TypeError, ValueError, IndexError):
+            columns, rows = 2, 2
+        try:
+            linger = max(0.0, min(600.0, float(msg.get("linger", 30))))
         except (TypeError, ValueError):
-            per_page = 4
+            linger = 30.0
         names = msg.get("monitors")
         names = [str(n)[:64] for n in names[:4] if isinstance(n, str) and n] if isinstance(names, list) else []
-        threading.Thread(target=self.change_wall, args=(action, per_page, names), daemon=True).start()
+        waiting = msg.get("waiting")
+        self.wall_options = {"grid": (columns, rows), "names": names, "linger": linger,
+                             "waiting": waiting[:100] if isinstance(waiting, str) else "Waiting for motion"}
+        threading.Thread(target=self.change_wall, args=(action,), daemon=True).start()
 
-    def change_wall(self, action: str, per_page: int, names: list[str]) -> None:
+    def wall_state(self, message: str = "") -> None:
+        """Tells the panel how the wall stands."""
+        if not self.wall.is_open():
+            self.out("wall", open=False, message=message)
+            return
+        self.out("wall", open=True, mode=self.wall.mode, page=self.wall.page, pages=self.wall.pages,
+                 monitor=self.wall.monitor, cameras=self.wall.shown(), slots=self.wall.slots(),
+                 message=message)
+
+    def motion_slots(self) -> list[str | None]:
+        """The slots of the motion wall: cameras with motion keep their slots, new ones
+        take free slots."""
+        options = self.wall_options
+        columns, rows = options["grid"]
+        cameras = [c for c in list(self.cameras) if c.online]
+        wanted = wall.motion_cameras(list(self.known.values()), self.muted, int(time.time() * 1000),
+                                     options["linger"], columns * rows, [c.id for c in cameras])
+        current = self.wall.slots() if self.wall.mode == "motion" and self.wall.grid == (columns, rows) else []
+        return wall.assign_slots(current, wanted, columns * rows)
+
+    def change_wall(self, action: str) -> None:
+        options = self.wall_options
+        columns, rows = options["grid"]
+        size = columns * rows
         with self.wall_lock:
             session = self.session
-            if action != "open" and not self.wall.is_open():
-                self.out("wall", open=False)
+            if action in ("next", "prev") and (not self.wall.is_open() or self.wall.mode != "all"):
+                self.wall_state()
                 return
             cameras = [c for c in list(self.cameras) if c.online]
-            page = 0
-            if action != "open":
-                # Wraps around, so one key can cycle through the pages.
-                step = 1 if action == "next" else -1
-                page = (self.wall.page + step) % wall.pages(len(cameras), per_page)
+            by_id = {c.id: c for c in cameras}
             try:
                 if not session:
                     raise RuntimeError("Not connected")
-                shown = self.wall.open(session, cameras, page, per_page, names)
+                if action == "motion":
+                    slots = self.motion_slots()
+                    self.wall.show(session, [by_id.get(c) if c else None for c in slots], (columns, rows),
+                                   options["names"], "motion", options["waiting"])
+                else:
+                    if not cameras:
+                        raise RuntimeError("no camera online")
+                    total = wall.pages(len(cameras), size)
+                    page = 0
+                    if action in ("next", "prev"):
+                        # Wraps around, so one key can cycle through the pages.
+                        page = (self.wall.page + (1 if action == "next" else -1)) % total
+                    slots = wall.page_slots([c.id for c in cameras], page, size)
+                    self.wall.show(session, [by_id.get(c) if c else None for c in slots], (columns, rows),
+                                   options["names"], "all")
+                    self.wall.page, self.wall.pages = page, total
             except (RuntimeError, net.NetError, syno.ApiError) as err:
                 message = str(err)
                 if isinstance(err, syno.ApiError) and err.code == 105:
                     message = ("Surveillance Station does not allow this account to open live "
                                "streams; give it a Manager privilege profile")
-                self.out("wall", open=False, message=message)
+                self.wall_state(message)
                 return
+            self.wall_state()
             generation = self.wall.generation
-            self.out("wall", open=True, page=self.wall.page, pages=self.wall.pages,
-                     monitor=self.wall.monitor, cameras=shown)
-        threading.Thread(target=self.watch_wall, args=(generation,), daemon=True).start()
+            fresh = generation != self.wall_watched
+            self.wall_watched = generation
+        if fresh:
+            threading.Thread(target=self.watch_wall, args=(generation,), daemon=True).start()
+
+    def follow_motion(self) -> None:
+        """After each check for recordings: lets an open motion wall follow the cameras with
+        motion. Skipped while the wall is being changed; the next check catches up."""
+        if self.wall.mode != "motion" or not self.session or not self.wall.is_open():
+            return
+        if self.motion_slots() == self.wall.slots() or self.wall_lock.locked():
+            return
+        threading.Thread(target=self.change_wall, args=("motion",), daemon=True).start()
 
     def watch_wall(self, generation: int) -> None:
         """Reports the wall closed once the user has closed all of its windows by hand."""
@@ -612,7 +668,7 @@ class Daemon:
                     return
                 if not self.wall.is_open():
                     self.wall.close()
-                    self.out("wall", open=False)
+                    self.wall_state()
                     return
 
     # ------------------------------------------------------------ recordings
@@ -814,6 +870,7 @@ class Daemon:
             self.refresh()
         if self.session and time.monotonic() >= self.next_events:
             self.poll_events()
+            self.follow_motion()
 
     def guarded(self, step, *args) -> None:
         """Runs one step of the loop; a bug in it is reported, and the daemon keeps going

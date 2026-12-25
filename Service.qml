@@ -51,8 +51,14 @@ Item {
   readonly property bool homeSilences: settings.homeModeSilences !== false
   readonly property bool homeQuiet: homeAvailable && homeOn && homeSilences
   readonly property bool eventLog: settings.eventLog === true
-  // The camera wall (#61): feeds per page, and a monitor to pin it to.
-  readonly property int wallPerPage: Math.max(1, Math.min(16, Math.round(Number(settings.wallPerPage) || 4)))
+  // The camera wall (#61, #62): its grid, linger, and a monitor to pin it to.
+  // "3x3": columns x rows, each 1–5.
+  readonly property var wallGrid: {
+    var m = /^\s*([1-5])\s*[x×]\s*([1-5])\s*$/.exec(String(settings.wallGrid || ""))
+    return m ? [Number(m[1]), Number(m[2])] : [2, 2]
+  }
+  readonly property int wallLinger: settings.wallLingerSec === undefined || settings.wallLingerSec === null
+    ? 30 : Math.max(0, Math.min(600, Math.round(Number(settings.wallLingerSec) || 0)))
   readonly property string wallMonitor: typeof settings.wallMonitor === "string" ? settings.wallMonitor.trim() : ""
 
   readonly property bool quiet: silenced || dnd || homeQuiet
@@ -268,6 +274,7 @@ Item {
   // ------------------------------------------------------------ camera wall
   // What the daemon last said about the wall of live feeds.
   property bool wallOpen: false
+  property string wallMode: ""      // all | motion while open
   property bool wallBusy: false
   property int wallPage: 0
   property int wallPages: 1
@@ -281,11 +288,13 @@ Item {
     if (screenName) monitors.push(String(screenName))
     wallError = ""
     if (action !== "close") wallBusy = true
-    var sent = send({ cmd: "wall", action: action, perPage: wallPerPage, monitors: monitors })
+    var sent = send({ cmd: "wall", action: action, grid: wallGrid, monitors: monitors,
+                      linger: wallLinger, waiting: strings.t("wall.waiting") })
     if (!sent) wallBusy = false
     return sent
   }
   function openWall(screenName) { return wallCommand("open", screenName) }
+  function openMotionWall(screenName) { return wallCommand("motion", screenName) }
   function closeWall() { return wallCommand("close", "") }
   function toggleWall(screenName) { return wallOpen ? closeWall() : openWall(screenName) }
   function stepWall(delta, screenName) { return wallCommand(delta < 0 ? "prev" : "next", screenName) }
@@ -446,6 +455,7 @@ Item {
     case "wall":
       wallBusy = false
       wallOpen = msg.open === true
+      wallMode = wallOpen && msg.mode === "motion" ? "motion" : (wallOpen ? "all" : "")
       wallPage = Math.max(0, Math.round(Number(msg.page) || 0))
       wallPages = Math.max(1, Math.round(Number(msg.pages) || 1))
       wallError = typeof msg.message === "string" ? msg.message.slice(0, 300) : ""
@@ -627,12 +637,14 @@ Item {
       if (!c) return "unknown camera: " + camera
       return root.ipcResult(root.openLive(c.id))
     }
-    // open | close | toggle (the default) | next | prev | status
+    // open | motion | close | toggle (the default) | next | prev | status
     function wall(action: string): string {
       var blocked = Protocol.ipcBlocked(root._protocolMismatch)
       if (blocked !== "") return blocked
-      if (action === "status") return root.wallOpen ? "page " + (root.wallPage + 1) + "/" + root.wallPages : "closed"
+      if (action === "status")
+        return !root.wallOpen ? "closed" : root.wallMode === "motion" ? "motion" : "page " + (root.wallPage + 1) + "/" + root.wallPages
       if (action === "open") return root.ipcResult(root.openWall(""))
+      if (action === "motion") return root.ipcResult(root.openMotionWall(""))
       if (action === "close") return root.ipcResult(root.closeWall())
       if (action === "next" || action === "prev") {
         if (!root.wallOpen) return "closed"
@@ -644,6 +656,7 @@ Item {
     // For key bindings, which call without arguments.
     function toggleWall(): string { return wall("toggle") }
     function nextWallPage(): string { return wall("next") }
+    function toggleMotionWall(): string { return root.wallOpen && root.wallMode === "motion" ? wall("close") : wall("motion") }
     function reload(): string { return root.ipcResult(root.reload()) }
     function latest(): string { return root.ipcResult(root.openLatest()) }
     function play(event: string): string { return root.ipcResult(root.play(event)) }

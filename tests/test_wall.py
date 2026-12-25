@@ -2,7 +2,7 @@
 
 import unittest
 
-from stationeye import wall
+from stationeye import syno, wall
 
 
 def monitor(name="DP-1", width=1920, height=1080, scale=1.0, transform=0, x=0, y=0,
@@ -23,60 +23,71 @@ MONITORS = [
 ]
 
 
+GRIDS = [(2, 2), (3, 2), (3, 3), (4, 3), (4, 4), (1, 1), (5, 5)]
+
+
 class Cells(unittest.TestCase):
-    def test_every_feed_fits_its_monitor_without_overlap(self):
+    def test_every_slot_fits_its_monitor_without_overlap(self):
         for mon in MONITORS:
             area = wall.monitor_area([mon])["area"]
             ax, ay, aw, ah = area
-            for count in range(1, 17):
-                with self.subTest(monitor=mon["name"], count=count):
-                    rects = wall.cells(count, area)
-                    self.assertEqual(len(rects), count)
-                    for x, y, w, h in rects:
-                        self.assertGreaterEqual(x, ax)
-                        self.assertGreaterEqual(y, ay)
-                        self.assertLessEqual(x + w, ax + aw)
-                        self.assertLessEqual(y + h, ay + ah)
-                        self.assertEqual(h, w * 9 // 16)       # 16:9 feeds
-                    for i, a in enumerate(rects):
-                        for b in rects[i + 1:]:
-                            apart = (a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0]
-                                     or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1])
-                            self.assertTrue(apart, f"{a} overlaps {b}")
+            for columns, rows in GRIDS:
+                for bar in (0, 30):
+                    with self.subTest(monitor=mon["name"], grid=(columns, rows), bar=bar):
+                        rects = wall.cells(columns, rows, area, bar)
+                        self.assertEqual(len(rects), columns * rows)
+                        for x, y, w, h in rects:
+                            self.assertGreaterEqual(x, ax)
+                            self.assertGreaterEqual(y - bar, ay)
+                            self.assertLessEqual(x + w, ax + aw)
+                            self.assertLessEqual(y + h, ay + ah)
+                            self.assertEqual(h, w * 9 // 16)       # 16:9 feeds
+                        for i, a in enumerate(rects):
+                            for b in rects[i + 1:]:
+                                # Title bars included: each window reaches `bar` above its top.
+                                apart = (a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0]
+                                         or a[1] + a[3] <= b[1] - bar or b[1] + b[3] <= a[1] - bar)
+                                self.assertTrue(apart, f"{a} overlaps {b}")
 
-    def test_title_bars_get_room_above_each_row(self):
-        for count in (2, 4, 9):
-            with self.subTest(count=count):
-                rects = wall.cells(count, (8, 34, 1352, 870), bar=30)
-                for x, y, w, h in rects:
-                    self.assertGreaterEqual(y - 30, 34)                # the top bar stays inside
-                    self.assertLessEqual(y + h, 34 + 870)
-                rows = sorted({r[1] for r in rects})
-                for upper, lower in zip(rows, rows[1:]):
-                    # The lower row's title bar starts below the upper row's window.
-                    self.assertGreaterEqual(lower - 30, upper + rects[0][3] + wall.GAP)
+    def test_slots_go_row_by_row(self):
+        rects = wall.cells(3, 2, (0, 0, 1904, 1034))
+        self.assertEqual([r[1] for r in rects[:3]], [rects[0][1]] * 3)
+        self.assertLess(rects[0][0], rects[1][0])
+        self.assertGreater(rects[3][1], rects[0][1])
+        self.assertEqual(rects[3][0], rects[0][0])
 
-    def test_shape_follows_the_monitors_aspect_ratio(self):
-        landscape = [wall.shape(n, 1904, 1034) for n in (1, 2, 4, 6, 9, 16)]
-        self.assertEqual(landscape, [(1, 1), (2, 1), (2, 2), (3, 2), (3, 3), (4, 4)])
-        portrait = [wall.shape(n, 1046, 1904) for n in (1, 2, 4, 9, 16)]
-        self.assertEqual(portrait, [(1, 1), (1, 2), (1, 4), (2, 5), (2, 8)])
-
-    def test_a_single_feed_fills_the_area_and_is_centred(self):
-        [(x, y, w, h)] = wall.cells(1, (8, 38, 1904, 1500))     # as wide as the area
+    def test_a_single_slot_fills_the_area_and_is_centred(self):
+        [(x, y, w, h)] = wall.cells(1, 1, (8, 38, 1904, 1500))     # as wide as the area
         self.assertEqual((x, w, h), (8, 1904, 1071))
         self.assertAlmostEqual(y - 38, 38 + 1500 - (y + h), delta=1)
-        [(x, y, w, h)] = wall.cells(1, (8, 38, 1904, 1034))     # as high as the area
-        self.assertEqual((y, w), (38 + (1034 - 1033) // 2, 1838))
+        [(x, y, w, h)] = wall.cells(1, 1, (8, 38, 1904, 1034))     # as high as the area
+        self.assertEqual(w, 1838)
         self.assertAlmostEqual(x - 8, 8 + 1904 - (x + w), delta=1)
 
-    def test_a_short_last_row_is_centred(self):
-        rects = wall.cells(3, (0, 0, 1904, 1034))         # 2 x 2 with one feed below
-        first_row = rects[0][0] + (rects[1][0] + rects[1][2])
-        self.assertAlmostEqual(rects[2][0] * 2 + rects[2][2], first_row, delta=2)
-
     def test_nothing_to_show(self):
-        self.assertEqual(wall.cells(0, (0, 0, 1920, 1080)), [])
+        self.assertEqual(wall.cells(0, 2, (0, 0, 1920, 1080)), [])
+
+
+class Slots(unittest.TestCase):
+    def test_pages_of_the_all_cameras_wall(self):
+        ids = ["1", "2", "3", "4", "5"]
+        self.assertEqual(wall.page_slots(ids, 0, 4), ["1", "2", "3", "4"])
+        self.assertEqual(wall.page_slots(ids, 1, 4), ["5", None, None, None])
+
+    def test_new_cameras_take_the_first_free_slots(self):
+        self.assertEqual(wall.assign_slots([], ["2", "5"], 4), ["2", "5", None, None])
+
+    def test_cameras_keep_their_slots(self):
+        slots = ["2", "5", None, None]
+        self.assertEqual(wall.assign_slots(slots, ["5"], 4), [None, "5", None, None])   # 2 left
+        self.assertEqual(wall.assign_slots([None, "5", None, None], ["3", "5"], 4), ["3", "5", None, None])
+        self.assertEqual(wall.assign_slots(["2", "5", "1", "4"], ["4", "1", "2", "5"], 4), ["2", "5", "1", "4"])
+
+    def test_no_more_than_the_grid_holds(self):
+        self.assertEqual(wall.assign_slots(["1", None], ["1", "2", "3"], 2), ["1", "2"])
+
+    def test_a_smaller_grid_drops_slots_past_its_end(self):
+        self.assertEqual(wall.assign_slots(["1", "2", "3", "4"], ["4", "1"], 2), ["1", "4"])
 
 
 class Pages(unittest.TestCase):
@@ -107,6 +118,61 @@ class MonitorArea(unittest.TestCase):
         self.assertEqual(wall.monitor_area(mons)["name"], "eDP-1")
         self.assertEqual(wall.monitor_area([monitor("A"), monitor("B")])["name"], "A")   # none focused
         self.assertIsNone(wall.monitor_area([]))
+
+
+def ev(camera, start, end=0, kind="motion", event_id=None):
+    """An event; times in seconds, as epoch ms. end 0: still recording."""
+    return syno.Event(event_id or f"{camera}-{start}", str(camera), kind, start * 1000, end * 1000, end == 0)
+
+
+ORDER = ["1", "2", "3", "4", "5", "6"]
+
+
+def motion(events, now, muted=(), linger=30, limit=4):
+    return wall.motion_cameras(events, set(muted), now * 1000, linger, limit, ORDER)
+
+
+class MotionWall(unittest.TestCase):
+    def test_a_camera_joins_when_motion_starts(self):
+        self.assertEqual(motion([], 100), [])
+        self.assertEqual(motion([ev(2, 90)], 100), ["2"])
+
+    def test_it_lingers_after_the_motion_ends_then_leaves(self):
+        events = [ev(2, 90, end=100)]
+        self.assertEqual(motion(events, 110), ["2"])
+        self.assertEqual(motion(events, 129), ["2"])
+        self.assertEqual(motion(events, 131), [])
+        self.assertEqual(motion(events, 101, linger=0), [])
+
+    def test_new_motion_within_the_linger_keeps_it(self):
+        events = [ev(2, 90, end=100), ev(2, 120)]
+        self.assertEqual(motion(events, 200), ["2"])            # the second recording still runs
+        events = [ev(2, 90, end=100), ev(2, 120, end=125)]
+        self.assertEqual(motion(events, 150), ["2"])            # 25 s after the second one ended
+        self.assertEqual(motion(events, 156), [])
+
+    def test_beyond_the_page_the_newest_motion_wins_in_camera_order(self):
+        events = [ev(c, 100 + i) for i, c in enumerate([5, 1, 6, 3, 2])]   # 2 began last
+        self.assertEqual(motion(events, 200, limit=3), ["2", "3", "6"])
+        self.assertEqual(motion(events, 200, limit=9), ["1", "2", "3", "5", "6"])
+
+    def test_muted_cameras_and_continuous_recordings_stay_off(self):
+        events = [ev(1, 90), ev(2, 90), ev(3, 90, kind="continuous")]
+        self.assertEqual(motion(events, 100, muted=["1"]), ["2"])
+
+    def test_a_camera_not_in_the_list_goes_last(self):
+        self.assertEqual(motion([ev(9, 95), ev(1, 90)], 100), ["1", "9"])
+
+
+class Placeholder(unittest.TestCase):
+    def test_text_cannot_break_out_of_the_filter(self):
+        url = wall.placeholder_url("Čaká sa na pohyb")
+        self.assertIn("text='Čaká sa na pohyb'", url)
+        url = wall.placeholder_url("a':b,c;d\\e[f]=g%h")
+        self.assertIn("text='abcdefgh'", url)
+        self.assertEqual(url.count("'"), 2)
+        self.assertNotIn("drawtext", wall.placeholder_url("::"))      # nothing left to say
+        self.assertNotIn("drawtext", wall.placeholder_url(""))
 
 
 if __name__ == "__main__":

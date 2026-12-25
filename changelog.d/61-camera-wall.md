@@ -1,2 +1,2 @@
 ### Added
-- A camera wall: the panel, or a key binding, opens the live feeds of the online cameras side by side on one monitor, one floating `mpv` window per camera placed as a grid that suits the monitor, a page at a time (4 feeds by default). New settings choose the feeds per page and can pin the wall to a monitor (#61).
+- A camera wall: the panel, or a key binding, opens the live feeds of the online cameras in a fixed grid on one monitor, one floating `mpv` window per slot (2x2 by default, up to 4x4 with the `wallGrid` setting), a page at a time, with a placeholder in empty slots. `wallMonitor` can pin it to a monitor (#61).

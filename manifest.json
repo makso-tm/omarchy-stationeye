@@ -32,8 +32,9 @@
       "muted": [],
       "homeModeSilences": true,
       "eventLog": false,
-      "wallPerPage": 4,
-      "wallMonitor": ""
+      "wallGrid": "2x2",
+      "wallMonitor": "",
+      "wallLingerSec": 30
     },
     "schema": [
       {
@@ -78,14 +79,12 @@
         "defaultValue": false
       },
       {
-        "key": "wallPerPage",
-        "type": "integer",
-        "label": "Camera wall feeds per page",
-        "description": "How many live feeds the camera wall shows at once. Each comes at Surveillance Station's live view stream, often 4K, so more than 4 needs a lower stream there.",
-        "min": 1,
-        "max": 16,
-        "step": 1,
-        "defaultValue": 4
+        "key": "wallGrid",
+        "type": "enum",
+        "label": "Camera wall grid",
+        "options": ["2x2", "3x2", "3x3", "4x3", "4x4"],
+        "description": "Columns x rows of the camera wall; empty slots show a placeholder. Each feed comes at Surveillance Station's live view stream, often 4K, so more than 2x2 needs a lower stream there.",
+        "defaultValue": "2x2"
       },
       {
         "key": "wallMonitor",
@@ -93,6 +92,16 @@
         "label": "Camera wall monitor",
         "description": "Optional. A monitor name such as DP-1 to show the camera wall on whenever it is connected; empty uses the monitor of the bar that opened it.",
         "defaultValue": ""
+      },
+      {
+        "key": "wallLingerSec",
+        "type": "integer",
+        "label": "Motion wall linger (seconds)",
+        "description": "How long a camera stays on the motion-only camera wall after its motion recording ends.",
+        "min": 0,
+        "max": 600,
+        "step": 5,
+        "defaultValue": 30
       }
     ]
   },

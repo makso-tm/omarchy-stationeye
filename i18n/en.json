@@ -79,8 +79,11 @@
   "setup.loading": "Loading the saved settings…",
   "wall": "CAMERA WALL",
   "wall.page": "CAMERA WALL · PAGE %1 OF %2",
-  "wall.open": "Open wall",
+  "wall.open": "All cameras",
   "wall.prev": "Previous",
   "wall.next": "Next",
-  "wall.close": "Close wall"
+  "wall.close": "Close wall",
+  "wall.motion": "Motion only",
+  "wall.motionOpen": "CAMERA WALL · MOTION",
+  "wall.waiting": "Waiting for motion"
 }
