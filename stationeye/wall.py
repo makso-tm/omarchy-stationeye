@@ -28,6 +28,7 @@ MAX_SIDE = 5                # most columns or rows
 # feeds, which otherwise fell behind and broke up).
 WALL_ARGS = ("--hwdec=auto", "--mute=yes", "--vd-lavc-skiploopfilter=all", "--vd-lavc-fast")
 PLACE_TIMEOUT = 10.0        # seconds to wait for a window before giving up on placing it
+SPAWN_WAIT = 2.0            # seconds shutdown waits for a player being started (#93)
 
 Rect = tuple[int, int, int, int]
 
@@ -152,6 +153,17 @@ class Wall:
         # about to replace; shutdown() stops them all, and any started later (#90).
         self._players: set[subprocess.Popen] = set()
         self._final = False
+        # Held while a player is created and recorded (a local start, never a NAS request),
+        # so shutdown() cannot fall between the two (#93).
+        self._spawn = threading.Lock()
+
+    def _start(self, create) -> subprocess.Popen:
+        """Starts a player with `create` and records it in one step that shutdown() waits
+        for; after shutdown() starts nothing and gives up the change."""
+        with self._spawn:
+            if self._final:
+                raise RuntimeError("the daemon is stopping")
+            return self._track(create())
 
     def _track(self, process: subprocess.Popen) -> subprocess.Popen:
         """Records a player just started; after shutdown() stops it and gives up the change."""
@@ -168,9 +180,18 @@ class Wall:
         with self._lock:
             self._players.discard(process)
 
-    def shutdown(self) -> None:
+    def shutdown(self, wait: float = SPAWN_WAIT) -> None:
         """For a stopping daemon: stops every player the wall started, also those in a
-        change still under way, and every one a change starts from now on (#90)."""
+        change still under way, and every one a change starts from now on (#90). Waits up to
+        `wait` seconds for a player being started to be recorded (#93)."""
+        spawning = self._spawn.acquire(timeout=wait)
+        try:
+            self._shutdown()
+        finally:
+            if spawning:
+                self._spawn.release()
+
+    def _shutdown(self) -> None:
         with self._lock:
             self._final = True
             players = self._players | {w for w in self._windows if w is not None}
@@ -225,9 +246,10 @@ class Wall:
         try:
             for i in todo:
                 cam = slots[i]
-                started[i] = self._track(
-                    live.open_player(urls[i], f"{cam.name} · Stationeye wall", WALL_ARGS)
-                    if cam is not None else start_placeholder(waiting))
+                started[i] = self._start(
+                    (lambda url=urls[i], title=f"{cam.name} · Stationeye wall":
+                     live.open_player(url, title, WALL_ARGS))
+                    if cam is not None else (lambda: start_placeholder(waiting)))
         except RuntimeError:
             for process in started.values():
                 self._forget(process)

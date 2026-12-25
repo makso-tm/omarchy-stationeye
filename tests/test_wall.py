@@ -296,10 +296,20 @@ class DaemonRaces(unittest.TestCase):
             d.wall = Wall()
             def stuck():
                 start = threading.Thread.start
-                threading.Thread.start = None    # the handler may start no thread
+                def no_thread_from_main(thread):     # the handler (main thread) may start no thread
+                    if threading.current_thread() is threading.main_thread():
+                        raise RuntimeError("thread started on the main thread")
+                    start(thread)
+                threading.Thread.start = no_thread_from_main
                 with d.commands.mutex:           # nor wait for the queue's lock
                     print("waiting", flush=True)
                     time.sleep(60)               # a NAS request that does not answer
+            class Session:
+                def logout(self):
+                    print("logging out", flush=True)
+                    time.sleep(60)               # a NAS that never finishes answering
+            d.session = Session()
+            daemon.LOGOUT_WAIT = 0.5
             d.serve = stuck
             d.run()
             print("main thread returned", flush=True)
@@ -320,11 +330,53 @@ class DaemonRaces(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.communicate()
-        self.assertEqual((proc.returncode, out.strip()), (0, "closed"), err)
+        # The logout gets its fixed deadline (#94), then the process ends.
+        self.assertEqual((proc.returncode, out.split()), (0, ["closed", "logging", "out"]), err)
         self.assertLessEqual(set(os.listdir(os.environ["XDG_RUNTIME_DIR"])) - before, {"env"})
 
 
 class ClosingTheWall(unittest.TestCase):
+    def test_shutdown_waits_for_a_player_being_started(self):
+        """#93: a player created but not yet recorded when shutdown() comes is still stopped:
+        creation and recording are one step that shutdown() waits for."""
+        import threading
+        w = wall.Wall()
+        inside, gate, made = threading.Event(), threading.Event(), []
+
+        def create():
+            inside.set()
+            gate.wait(5)                     # the process exists, not yet recorded
+            made.append(FakePlayer())
+            return made[-1]
+
+        starter = threading.Thread(target=lambda: w._start(create))
+        starter.start()
+        self.assertTrue(inside.wait(5))
+        stopper = threading.Thread(target=w.shutdown)
+        stopper.start()
+        stopper.join(0.3)
+        self.assertTrue(stopper.is_alive())  # waits for the start to finish
+        gate.set()
+        starter.join(5)
+        stopper.join(5)
+        self.assertTrue(made[0].stopped)
+        with self.assertRaises(RuntimeError):
+            w._start(FakePlayer)             # nothing starts after shutdown
+
+    def test_shutdown_does_not_wait_forever_for_a_stuck_start(self):
+        import threading
+        import time
+        w = wall.Wall()
+        gate = threading.Event()
+        threading.Thread(target=lambda: _raises(lambda: w._start(lambda: gate.wait(5) and FakePlayer())),
+                         daemon=True).start()
+        time.sleep(0.1)
+        started = time.monotonic()
+        w.shutdown(wait=0.2)
+        self.assertLess(time.monotonic() - started, 2)
+        gate.set()
+
+
     def test_shutdown_stops_the_players_of_a_change_under_way(self):
         """#90: a page change that has swapped in the new page but not yet stopped the old
         one, or is still starting players, leaves nothing running after shutdown."""
