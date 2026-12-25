@@ -26,6 +26,21 @@ assert.strictEqual(Alerts.firstCamera(Alerts.alertingCameras(active, ["8"])), "7
 assert.strictEqual(JSON.stringify(Alerts.alertingCameras(active, [])), JSON.stringify({ "8": true, "7": true }))
 assert.strictEqual(JSON.stringify(Alerts.alertingCameras({}, [])), JSON.stringify({}))
 
+// Muting or unmuting one camera keeps every other saved id, also for camera "8" that the
+// NAS does not list right now (#46).
+const list = (a) => JSON.stringify(a)
+assert.strictEqual(list(Alerts.toggledMutes(["8"], "7")), list(["8", "7"]))
+assert.strictEqual(list(Alerts.toggledMutes(["8", "7"], "7")), list(["8"]))
+assert.strictEqual(list(Alerts.toggledMutes(["8", "7"], 7)), list(["8"]))
+assert.strictEqual(list(Alerts.toggledMutes([], "7")), list(["7"]))
+assert.strictEqual(list(Alerts.toggledMutes(["7"], "7")), list([]))
+// A duplicate in hand-edited settings does not survive a toggle.
+assert.strictEqual(list(Alerts.toggledMutes(["8", "8"], "7")), list(["8", "7"]))
+// Camera "8" keeps its mute when it returns: it never left the list.
+const back = Alerts.toggledMutes(Alerts.toggledMutes(["8"], "7"), "7")
+assert.strictEqual(list(back), list(["8"]))
+assert.strictEqual(JSON.stringify(Alerts.alertingCameras({ "201": { camera: "8" } }, back)), JSON.stringify({}))
+
 // The tooltip reports an event outage in every online state, also during an alert (#26).
 const label = (key) => "<" + key + ">"
 const base = { online: true, alerting: false, unseen: 0, silenced: false, homeOn: false, eventError: "" }

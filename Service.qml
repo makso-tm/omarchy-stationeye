@@ -185,10 +185,7 @@ Item {
   }
 
   function toggleMuted(id) {
-    var list = []
-    for (var i = 0; i < muted.length; i++) if (muted[i] !== String(id) && camera(muted[i])) list.push(muted[i])
-    if (!isMuted(id)) list.push(String(id))
-    updateSettings({ muted: list })
+    updateSettings({ muted: Alerts.toggledMutes(muted, id) })
   }
 
   // minutes <= 0 silences until woken.
